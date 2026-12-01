@@ -21,8 +21,9 @@ import {
 import { type BookmarkStore, type BookmarkTarget } from "../services/bookmarkStore";
 import { isSafeSentFilePath } from "./claudeSentFiles";
 import { createTimelineBookmarkTargetBuilder } from "../services/bookmarkTargetResolver";
-import { copyTimelineBookmarkIndexOffset } from "../services/bookmarkIdentity";
+import { copyTimelineBookmarkIdentity } from "../services/bookmarkIdentity";
 import { isClaudeProgressId } from "./claudeProgress";
+import { isClaudeTranscriptNoticeId } from "./claudeTranscriptNotice";
 import { copyAntigravityTargetFingerprint, isAntigravityProgressId } from "../antigravity/antigravityIdentity";
 import { captureAntigravitySourceScope, hasAntigravitySessionPermission, isAntigravitySourceScopeCurrent, type AntigravitySourceScope } from "../antigravity/antigravitySessionScope";
 import type { AntigravityResumeService } from "../antigravity/antigravityResume";
@@ -6304,7 +6305,8 @@ function sanitizePageSearchSeed(value: unknown): SessionPageSearchSeed | undefin
     caseSensitive: source.caseSensitive === true,
     ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
     ...(source.autoOpen === false ? { autoOpen: false } : {}),
-    ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),
+    ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId) ||
+      isClaudeTranscriptNoticeId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),
     ...(isClaudeQueuedInputId(source.preferredInputId) ? { preferredInputId: source.preferredInputId } : {}),
   };
 }
@@ -6444,7 +6446,7 @@ function toWebviewChatSessionModel(model: ChatSessionModel, detailMode: ChatSess
 function toFullWebviewChatSessionModel(model: ChatSessionModel): ChatSessionModel {
   return {
     ...model,
-    items: model.items.map((item) => copyTimelineBookmarkIndexOffset(item, toFullWebviewTimelineItem(item))),
+    items: model.items.map((item) => copyTimelineBookmarkIdentity(item, toFullWebviewTimelineItem(item))),
   };
 }
 
@@ -6462,7 +6464,7 @@ function toFullWebviewTimelineItem(item: ChatTimelineItem): ChatTimelineItem {
 function toSummaryChatSessionModel(model: ChatSessionModel): ChatSessionModel {
   return {
     ...model,
-    items: model.items.map((item) => copyTimelineBookmarkIndexOffset(item, toSummaryTimelineItem(item))),
+    items: model.items.map((item) => copyTimelineBookmarkIdentity(item, toSummaryTimelineItem(item))),
   };
 }
 
@@ -6601,6 +6603,10 @@ async function buildChatPerformanceStats(fsPath: string, model: ChatSessionModel
   }
 
   for (const item of Array.isArray(model.items) ? model.items : []) {
+    if (item.type === "note" && item.claudeNotice?.kind === "pluginNote") {
+      stats.messageChars += item.claudeNotice.body.length;
+      continue;
+    }
     if (item.type === "systemEvent" && item.kind === "terminalOutput") {
       stats.messageChars += (item.stdout?.length ?? 0) + (item.stderr?.length ?? 0);
       continue;

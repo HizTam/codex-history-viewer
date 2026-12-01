@@ -1,0 +1,15 @@
+{
+  "zstandard": {
+    "version": "1.6.0",
+    "revision": "916e8e70b33317d469a41ee837e47317807815c8",
+    "url": "https://github.com/meta/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+    "sha256": "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8"
+  },
+  "wasiSdk": {
+    "version": "34.0",
+    "url": "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz",
+    "sha256": "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4",
+    "wasiLibcRevision": "2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13"
+  },
+  "wasmSha256": "5b53297de6d0b3e96eb06bd24c38564424081f879261e3d13c90d951b6f3a151"
+}

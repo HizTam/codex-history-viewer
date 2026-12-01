@@ -133,6 +133,8 @@ Saved Claude Code progress updates and thinking text are searchable with the Ass
 
 Saved Claude Code additional user input is searchable with the User role. Selecting a matching result opens its **Additional user input** card.
 
+Saved Claude Code **Plugin note** text is searchable with the Assistant role. Selecting a matching result opens the corresponding note in the Session Viewer's detailed view. In-page search uses the Assistant role for the note body when **Show details** is on.
+
 Starting with 2.15.0, saving a search offers **Query only** or **Query and filters**. Filters include date, project, source, display target, tags, and compression. Running a preset with filters reapplies them to History and Search without changing Pinned. Saved dates keep their captured values; query-only presets use the current History filters. Both types use the current role and case-sensitivity settings. A preset that requires disabled sources, archived sessions, or compressed histories cannot run until those settings are enabled; the extension explains the missing requirement without widening the scope.
 
 ## Archive Actions
@@ -199,7 +201,9 @@ Saved Claude Code progress updates are displayed directly, while thinking text i
 
 Files sent by Claude Code show file names, descriptions, and delivery status in the Session Viewer. Click a valid file name to open the local file in VS Code; this card action has no Command Palette command. File contents are not loaded automatically. Recorded paths and descriptions follow the tool-call search setting, and results follow the tool-output search setting. Sending a file alone is not a file change.
 
-Claude Code conversation compaction summaries are available with **Show details** and **Open Session as Markdown** as context. Opening a session at a specific message, including an existing bookmark's position, turns on details if that message would otherwise be hidden. These summaries are excluded from ordinary user-message search, previews, and request counts, and are not treated as the current request in **Copy Quick Prompt** or Handoff.
+Claude Code conversation compaction summaries appear as **Context compaction summary** in the Session Viewer when **Show details** is on. **Open Session as Markdown** includes them as context. Previous and next user-prompt navigation and the sticky prompt skip summaries. From a summary card, you can move to the previous or next user prompt. Opening a session at a specific message, including an existing bookmark's position, turns on details if that message would otherwise be hidden. These summaries are excluded from ordinary user-message search, previews, and request counts, and are not treated as the current request in **Copy Quick Prompt** or Handoff.
+
+Saved Claude Code **Plugin note** and **Automatic model switch** cards appear with **Show details** and are included in **Open Session as Markdown**. These notices can appear between records of the same response while the response remains in one turn. Model switch notices show the previous and replacement models, along with the reason when recognized.
 
 Messages and tool results explicitly preserved during compaction in Claude Code child agent histories remain available in the Session Viewer, search, and analysis. Recognized session and agent process shutdown interruptions are excluded from ordinary user-message search and human request counts, including request extraction for **Copy Quick Prompt** and Handoff.
 
@@ -286,6 +290,6 @@ Recreate an existing handoff file to include this input; reusing a previously ge
 | Export Sessions... | `codexHistoryViewer.exportSessions` | Exports selected original Codex/Claude Code data with metadata, sanitized Markdown, or metadata-only JSON. Native Antigravity databases cannot be exported. |
 | Import Sessions... | `codexHistoryViewer.importSessions` | Restores Codex/Claude Code data from a directory with selectable scope and duplicate-ID handling, or merges metadata-only JSON into uniquely matched current sessions, including Antigravity. Native Antigravity databases cannot be imported. |
 
-Original-data export and import support Codex `.jsonl.zst` histories and preserve their compressed format. When overwriting a history stored in the other format, import converts the incoming data to the destination's format before replacing it. Markdown export reads either format and writes a readable transcript.
+Original-data export and import support Codex `.jsonl.zst` histories and preserve their compressed format. When overwriting a history stored in the other format, import converts the incoming data to the destination's format before replacing it. The extension reads compressed data locally with its bundled Zstandard decoder during import and Markdown export. See [Security Policy](../SECURITY.md#compressed-codex-histories) for decoder details.
 
-Markdown output includes saved Claude Code progress updates, thinking text, additional user input, and supported voice call transcripts. Read-only marks from the Claude Code extension are not part of this extension's bookmark metadata and are not included in metadata exports or restored by **Import Sessions**.
+Markdown output includes saved Claude Code progress updates, thinking text, additional user input, supported voice call transcripts, named plugin notes, and automatic model switch notices. Read-only marks from the Claude Code extension are not part of this extension's bookmark metadata and are not included in metadata exports or restored by **Import Sessions**.

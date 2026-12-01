@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { isClaudeAdvisorBlock } from "./claudeAdvisor";
+import { isClaudeTranscriptNoticeRecord } from "./claudeTranscriptNotice";
 import { projectCodexFollowupContent } from "../sessions/codexFollowup";
 import type {
   ChatAttachment,
@@ -187,6 +188,7 @@ export function isClaudeRequestReplayMetadataRecord(value: unknown): boolean {
 
 export function detectClaudeMaterializedMessageRole(obj: any): "user" | "assistant" | null {
   if (isClaudeRequestReplayMetadataRecord(obj)) return null;
+  if (isClaudeTranscriptNoticeRecord(obj)) return null;
   if (isClaudeQueuedPromptRecord(obj)) return null;
 
   const messageRole = typeof obj?.message?.role === "string" ? obj.message.role : "";

@@ -4,7 +4,7 @@ import type { HistoryService } from "../services/historyService";
 import type { SessionAnnotationStore } from "../services/sessionAnnotationStore";
 import type { ProjectAssociationStore } from "../services/projectAssociationStore";
 import type { SessionSummary } from "../sessions/sessionTypes";
-import { renderTranscript } from "./transcriptRenderer";
+import { renderTranscript, type TranscriptLiteralLineRange, type TranscriptRenderResult } from "./transcriptRenderer";
 import { t } from "../i18n";
 import { resolveDateTimeSettings } from "../utils/dateTimeSettings";
 import { normalizeCacheKey } from "../utils/fsUtils";
@@ -20,7 +20,7 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
   private readonly onDidChangeEmitter = new vscode.EventEmitter<vscode.Uri>();
   public readonly onDidChange = this.onDidChangeEmitter.event;
 
-  private readonly cache = new Map<string, { content: string; messageLineMap: Map<number, number> }>();
+  private readonly cache = new Map<string, TranscriptRenderResult>();
 
   constructor(
     historyService: HistoryService,
@@ -83,6 +83,17 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
     if (fsPath) this.cache.delete(normalizeCacheKey(fsPath));
   }
 
+  public getLiteralLineRanges(document: vscode.TextDocument): readonly TranscriptLiteralLineRange[] | null {
+    if (!isTranscriptDocumentUri(document.uri, this.scheme)) return null;
+    const fsPath = getSessionFsPathFromUri(document.uri);
+    const rendered = fsPath ? this.cache.get(normalizeCacheKey(fsPath)) : undefined;
+    if (!rendered) return null;
+    // VS Code can change the document's EOL convention. Refresh can also precede application of the new text.
+    const text = document.getText();
+    if (text !== rendered.content && text.replace(/\r\n?/gu, "\n") !== rendered.content.replace(/\r\n?/gu, "\n")) return null;
+    return rendered.literalLineRanges ?? [];
+  }
+
   public dispose(): void {
     this.cache.clear();
     this.onDidChangeEmitter.dispose();
@@ -90,7 +101,7 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
 
   private async renderSession(
     session: SessionSummary,
-  ): Promise<{ content: string; messageLineMap: Map<number, number> }> {
+  ): Promise<TranscriptRenderResult> {
     const { timeZone } = resolveDateTimeSettings();
     const ann = this.annotationStore.get(session.fsPath);
     const displayCwd =

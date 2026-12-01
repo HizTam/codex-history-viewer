@@ -2,7 +2,7 @@
 
 Browse, search, and organize past Codex CLI, Claude Code, and Antigravity sessions. Resume sessions through supported editor extensions or prepared CLI commands.
 
-Latest release: **3.0.0** (2026-11-22).
+Version **3.0.1** (2026-12-01).
 
 ![Codex History Viewer screenshot](media/screenshot.png)
 
@@ -119,7 +119,9 @@ Request interruptions from Codex and Claude Code appear as dedicated timeline ca
 
 Claude Code cross-session messages, **Task notification**, and **Internal reminder** cards keep internal traffic separate from human requests. Notification details can be expanded and copied.
 
-Claude Code compaction summaries and Codex page-selection context are available in detail views. Messages and tool results preserved during compaction in Claude Code child-agent histories are available in the viewer, search, and statistics.
+Turn on **Show details** to see saved Claude Code compaction summaries labeled **Context compaction summary** and to view Codex page-selection context. Messages and tool results preserved during compaction in Claude Code child-agent histories are available in the viewer, search, and statistics.
+
+**Show details** and **Open Session as Markdown** also display saved Claude Code named plugin notes and automatic model switches. A switch shows the previous and replacement models, along with the reason when recognized.
 
 Progress updates and thinking text saved in Claude Code histories also appear in the timeline without enabling **Show details**. Progress updates are shown directly, while thinking text is expandable. Both support search, bookmarks, copying, and Markdown export.
 
@@ -157,6 +159,8 @@ Search is local, cancellable, and backed by an incremental search index. It can 
 Updates that rebuild cached data may make the first history load, search, or analysis slower. Large histories require additional RAM and disk space.
 
 Saved Claude Code progress updates and thinking text are included in the Assistant role. Selecting a matching result opens the corresponding card and expands thinking text when needed. In-page search also includes collapsed thinking text.
+
+Saved Claude Code named plugin notes are searchable with the Assistant role.
 
 Supported query forms include normal substring search, `exact:...`, `re:...`, `/regex/`, and boolean `AND` / `OR` / `NOT`.
 
@@ -370,12 +374,14 @@ See the [Command Reference](docs/commands.md) for view buttons, context menus, a
 - If the official Codex extension stops reopening a session, try `Developer: Reload Webviews`, then `Developer: Restart Extension Host`, then `Developer: Reload Window`.
 - **Move to Archive** and **Move to Codex History** use the official Codex provider when available. Moving archived sessions back to normal history can fall back to a filesystem move if needed.
 
-## What's New in 3.0.0
+## What's New in 3.0.1
 
-- Added Antigravity as a history source.
-- Added an optional SQLite cache and reduced memory usage when searching large histories.
-- Added cards for saved Claude Code voice call transcripts and Advisor calls.
-- Fixed Codex page-selection and snapshot records affecting user messages, search results, and session titles.
+- Added labels for Claude Code compaction summaries.
+- Added display and search support for saved Claude Code named plugin notes.
+- Added automatic model switch notices for Claude Code.
+- Fixed message navigation in Markdown transcripts with mixed line endings.
+- Fixed Claude Code turn grouping when a saved notification appears inside a split response.
+- Updated the bundled Zstandard decoder to address CVE-2026-124851.
 
 ## Changelog
 
@@ -383,7 +389,7 @@ See [CHANGELOG](CHANGELOG.md).
 
 ## Security
 
-Use Codex History Viewer v2.19.0 or later. See [SECURITY](SECURITY.md) for the Markdown and diagram-rendering security updates and the development/build Node.js **24.22.3** security update, plus the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files.
+Use Codex History Viewer v3.0.1 or later. See [SECURITY](SECURITY.md) for the Zstandard, Markdown, and diagram-rendering security updates and the development/build Node.js **24.22.3** security update, plus the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files.
 
 ## Privacy
 
@@ -393,7 +399,7 @@ Buttons for GitHub, GitHub Sponsors, and project resources open fixed GitHub pag
 
 If you use **Copy Quick Prompt** or **Copy Handoff Prompt to Clipboard**, this extension copies session context to your clipboard. Data is only sent externally if you paste it into another tool or extension.
 
-When you open a session as a Markdown transcript, the generated transcript includes local paths such as the session file path and CWD. Review before sharing.
+When you open or export a session as Markdown, the transcript can include local paths such as the session file path and CWD, along with saved content such as named plugin notes. Review before sharing.
 
 Settings backup JSON files exported from the **Maintenance** page may contain configured local folder paths. Workspace- and folder-scoped backups may also contain the current workspace or selected folder's absolute path or URI in target metadata. Review them before sharing.
 

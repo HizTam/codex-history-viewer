@@ -3,7 +3,7 @@
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
   "icon": "resources/extension-icon.png",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "publisher": "hiztam",
   "author": "HizTam",
   "license": "MIT",
@@ -7047,7 +7047,6 @@
     "generate:l10n": "node scripts/generate-localization.mjs --write"
   },
   "dependencies": {
-    "@hpcc-js/wasm-zstd": "1.16.1",
     "markdown-it": "^14.3.3",
     "mermaid": "11.17.2"
   },

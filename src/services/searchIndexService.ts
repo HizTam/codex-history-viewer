@@ -3,6 +3,7 @@ import { isClaudeVoiceCallRecord, readClaudeVoiceCallLegacyPresentation } from "
 import { isClaudeCompactSummaryRecord } from "../chat/claudeCompactSummary";
 import { extractClaudeProgress, isClaudeProgressId } from "../chat/claudeProgress";
 import { readClaudeAdvisorEvents } from "../chat/claudeAdvisor";
+import { isClaudeTranscriptNoticeId, isClaudeTranscriptNoticeRecord, readClaudeTranscriptNotice } from "../chat/claudeTranscriptNotice";
 import { readCodexAnswerRestriction } from "../sessions/codexAnswerVisibility";
 import { ClaudeQueuedInputTracker, isClaudeQueuedInputId } from "../chat/claudeQueuedInput";
 import * as path from "node:path";
@@ -88,7 +89,7 @@ export type IndexedSearchRole = "user" | "assistant" | "developer" | "tool";
 export interface IndexedSearchMessage {
   readonly inputId?: string;
   readonly progressId?: string;
-  readonly progressKind?: "narration" | "thinking" | "queuedInput";
+  readonly progressKind?: "narration" | "thinking" | "queuedInput" | "pluginNote";
   readonly messageIndex: number;
   readonly role: IndexedSearchRole;
   readonly source: "message" | "toolArguments" | "toolOutput";
@@ -954,6 +955,7 @@ export async function buildIndexedSession(
 
   const source = options.source ?? (path.basename(fsPath).toLowerCase().startsWith("rollout-") ? "codex" : "claude");
   const queuedInputs = new ClaudeQueuedInputTracker();
+  const seenClaudeNotices = new Set<string>();
   for await (const record of readSessionJsonlRecords(fsPath, source, {
     claudeSessionsRoot: options.claudeSessionsRoot,
     applyCodexRollbacks: true,
@@ -970,6 +972,14 @@ export async function buildIndexedSession(
       if (input) {
         state.messages.push({ messageIndex: Math.max(1, state.messageIndex), role: "user", source: "message",
           text: normalizeWhitespace(input.body), inputId: input.inputId });
+        continue;
+      }
+      if (isClaudeTranscriptNoticeRecord(obj)) {
+        const notice = readClaudeTranscriptNotice(obj, seenClaudeNotices);
+        if (notice?.kind === "pluginNote") {
+          state.messages.push({ messageIndex: Math.max(1, state.messageIndex), role: "assistant", source: "message",
+            text: normalizeWhitespace(notice.body), progressId: notice.id, progressKind: "pluginNote" });
+        }
         continue;
       }
     }
@@ -1979,6 +1989,7 @@ export function isValidIndexedSearchMessage(m: unknown): m is IndexedSearchMessa
   if (inputId !== undefined && (!isClaudeQueuedInputId(inputId) || role !== "user" || source !== "message" ||
       progressId !== undefined || progressKind !== undefined)) return false;
   if (progressId !== undefined) {
+    if (isClaudeTranscriptNoticeId(progressId)) return source === "message" && role === "assistant" && progressKind === "pluginNote";
     const native = isAntigravityProgressId(progressId);
     if ((!native && !isClaudeProgressId(progressId)) || source !== "message" ||
       (native ? (progressKind !== "thinking" || role !== "assistant") && (progressKind !== "queuedInput" || role !== "user")

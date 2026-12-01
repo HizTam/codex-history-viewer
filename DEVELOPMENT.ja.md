@@ -1,7 +1,7 @@
 # Codex History Viewer 開発ドキュメント（日本語）
 
-- 最終更新: 2026-11-22
-- 対象バージョン: 3.0.0
+- 最終更新: 2026-12-01
+- 対象バージョン: 3.0.1
 
 ## 1. 概要
 
@@ -110,8 +110,9 @@
 
 - `codexHistoryViewer.codex.compressedSessions.enabled`（application scope、既定OFF）を有効にすると、通常・アーカイブの `rollout-*.jsonl.zst` を対象に含める。設定画面では「Codex アーカイブフォルダー」の直後に配置し、既存のCodex・実験的・リソース負荷バッジを表示する
 - 一覧・チャット・本文検索・履歴インサイト・AIファイル変更履歴は同じ展開済みJSONLのreaderを使う。一覧とチャットに圧縮状態を表示する。Historyの絞り込みには「圧縮・非圧縮の両方」「圧縮のみ」「非圧縮のみ」を追加し、検索・Insights・保存した検索条件へ引き継ぐ
-- `@hpcc-js/wasm-zstd@1.16.1` を `dist/vendor/zstd.cjs` へbundleする。Windows/macOS/Linuxで同じWASMを使い、Codex CLI・zstdコマンド・native addon・実行時downloadを必要としない。Node.js標準Zstandardは連結frameの互換試験で問題があったため使用しない
-- 閲覧用の展開済みファイルをディスクへ保存せず、展開全文のメモリcacheも作らない。既存の検索・解析などの派生cacheは維持する。展開は最大1 GiB、decoder windowはlibzstd既定の128 MiB。圧縮入力512 byteごとの処理とイベントループへの定期的な返却でメモリ・応答性を制御し、singletonの読取を直列化する
+- Zstandard 1.6.0 を WASM にコンパイルし、`dist/vendor/zstd.cjs` に埋め込む。CVE-2026-124851 の公式修正を通常の履歴読取とインポートの双方に適用する。Windows・macOS・Linux で同じ WASM を使い、実行時の外部プログラムやダウンロードは不要。
+- WASM の再生成には公式リリースのソースと WASI SDK 34.0 の Linux x86_64 アーカイブを使う。ファイルとハッシュは `scripts/vendor/zstd/provenance.json` に記録する。Linux または WSL の Bash で `bash scripts/vendor/zstd/rebuild.sh ZSTD_TARBALL WASI_SDK_LINUX_X64_TARBALL OUTPUT.wasm` を実行する。通常の `npm run compile` は Git 管理の WASM のハッシュ、インポート、エクスポート、実行時版数を検証して組み込む。
+- 閲覧時は展開済みファイルや全文キャッシュを作らない。展開上限は1 GiB、デコーダーの window は128 MiB、WASM の線形メモリーは256 MiBを上限とする。圧縮入力を512バイトずつ処理し、定期的にイベントループへ制御を戻す。共有デコーダーは読取・変換の完了または中断まで直列化する。WASM と JavaScript の展開処理を保存契約の fingerprint に含め、必要な派生キャッシュは既存の機構で再作成する。
 - 同一rollout basenameの `.jsonl` と `.jsonl.zst` は同じmetadata identityを用い、併存時は `.jsonl` を優先する。物理パス・size・mtimeの変化で内容cacheを更新する。異なるrollout revisionは統合しない。`history_base` のbyte境界は圧縮後のファイルサイズではなく展開後のJSONL上で検証する
 - raw export/importは圧縮形式を保つ。上書きimportで既存の保存形式と入力形式が異なる場合だけ、保存先形式へ変換する。排他的な一時ファイルへ書き、読取完了と入出力stamp不変を確認後renameする。失敗時に既存ファイルを置き換えず、一時ファイルを除去する
 - 設定OFFでは圧縮履歴を新しく探索・watch・解析しない。圧縮されたタブの復元・再読込を求められた場合は設定が無効であることを通知して閉じる。既存のpin・注釈・元ファイルは消さない
@@ -119,7 +120,7 @@
 - 復元本文の構築は初回authoritative History inventoryの準備完了を待つ。待機後にrequest/panel/stateを再検証し、auto refreshがOFFでも参照元のある長い履歴を復元する。参照元が欠落・不正の場合は前半が読めない旨を表示する
 - 一覧取得失敗でinventoryが空の場合も、Codexの実headerを上限付きで確認する。leafが一覧になくても既存inventory内のparent解決を試み、前半欠落の案内を省略しない。通常の単一ファイルには欠落案内を出さず、参照先を探すための追加ディレクトリ走査は行わない
 - 前半欠落のnoteはHostが `alwaysVisible` を付け、詳細表示OFFでも表示する。通常の診断noteは従来どおり詳細表示に従う
-- 設計・根拠・検証限界は `.private-docs/v2.15.0-design.ja.md`、ライセンスは `resources/licenses/wasm-zstd.txt` を参照する
+- 既存仕様は `.private-docs/v2.15.0-design.ja.md`、3.0.1 の修正は `.private-docs/v3.0.1-zstandard-decoder-design.ja.md`、ライセンスは `resources/licenses/wasm-zstd.txt` を参照する。
 
 ### 3.0.4 検索プリセットと差分からの移動
 
@@ -143,6 +144,7 @@
 
 - JSONLの物理行は `sessionFileReader.readJsonlLines` でLF／CRLFだけを区切りとして読む。本文中のU+2028／U+2029、日本語、分割されたUTF-8文字を保持し、末尾改行なし・圧縮・分割履歴でも共通の扱いにする。早期終了とキャンセルでは入力を閉じ、各consumerの既存のキャンセル種別を維持する。
 - Claude Codeのmaterialized userレコードで `isCompactSummary === true` のものは、通常の依頼ではなくcontextとして扱う。通常表示・検索・プレビュー・人間入力の集計／分岐・新規ターンから除外し、詳細表示とMarkdownには残す。簡易プロンプトはcontextを含める場合だけ出力し、Handoffでも現在の依頼として採用しない。分類だけではメッセージ番号やしおりキーを変更しない。
+- Session Viewer の詳細表示では、圧縮要約を「コンテキスト圧縮の要約」（英語は **Context compaction summary**）として表示する。前後のユーザープロンプトへの移動と固定表示では要約を候補から外す。要約カードから前後のプロンプトへ移動でき、番号指定やしおりから要約を開ける。
 - しおりなどから番号を指定して移動する際、現在のモデルに存在する対象messageが詳細OFFで隠れていれば詳細をONにして表示する。詳細が未読込なら既存reload経路で取得し、移動先カードのscroll anchorを維持する。通常メッセージ・不正または不存在の番号では詳細を変更せず、途中の詳細OFF操作やセッション切替を優先する。
 - Claude Codeの `SendUserFile` は、通常表示でもファイル参照とcaptionを表示する。結果未到着、成功、配信上の注意、失敗を区別し、中断を成功として扱わない。UI見出しだけを翻訳し、実ファイル名・caption・結果原文は保持する。添付を自動で読み込まず、操作時にHostが当該panelの添付IDとsession revisionを検証してローカルファイルを開く。URL・制御文字・過大なパスはリンクにせず、`#L`などを含むファイル名は文字どおり解決する。
 - `SendUserFile` の記録済みパス・captionはツール要求検索、結果本文はツール出力検索の設定に従う。Insightsではツール呼び出しとして数え、ファイル送信だけではファイル変更数やFile AI Change Historyの変更エントリへ加算しない。
@@ -715,6 +717,10 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - Codex公式の新しいPageコンテキストは、明示的な追加コンテキスト属性を持つツール出力と、保存由来を確認できる専用developer制御行を区別する。Chat・全体検索・Markdown・Resume・Handoffではこれらを除外し、通常のツール出力および利用者の発言番号を維持する。
 - Codex の保存済み最終回答は、ネイティブの表示指定と同一の回答・ターンの記録を照合する。非表示指定は Chat と Markdown で位置を保持し、検索・プレビュー・再開文・Handoff では本文を除く。既存の未確認 Codex Handoff は別の管理先で再生成し、切替時の自動整理から旧成果物を保護する。
 - ClaudeのAdvisorは保存された呼び出しおよび結果をChatのツールカードへ射影する。平文はChat詳細とツール出力を含む検索モードで使用し、Markdownには状態と検証済みの日時を載せる。暗号化された結果や辞退の内容は表示対象外とし、Advisorのカードを通常のツール実行件数・ファイル変更には加えない。
+- Claude Code の名前付きプラグイン注記とモデル自動切替は、Chat の詳細表示と Markdown に載せる。注記の配信済み本文は、横断検索と詳細表示中のページ内検索で Assistant ロールに含める。横断検索の結果は該当カードへ移動する。再掲された注記は保存された行 ID で照合し、保留本文とプラグインの内部データは取り込まない。モデル切替は元・先のモデルを表示し、認識済みの理由だけを翻訳文に反映する。発言番号や旧しおりの位置は維持する。
+- 通知の分類は本文の検証より先に行い、無効・保留・重複の通知も通常発言として解釈しない。モデル切替に付随するプロバイダーエラー詳細は生成出力の対象外。Markdown の仮想文書は改行を LF に揃えた本文からメッセージ位置と通知本文の行範囲を求める。本文と一致する範囲で、通知本文を文書リンクの走査から除外する。
+- Claude の通知はターンと使用量の境界判定の前に処理する。同じ応答 ID の前後の断片は同じターンに残し、差分の詳細を再取得する際にも同じ通知分類を使う。表示済みのモデル切替はページ内の Tool ロールで検索できる。
+- 通知がある履歴では、サブエージェントの先頭コンテキストも含め、同じファイルの旧・新のカードを安全に照合できたときだけ既存のしおりキーを使う。統合や旧版のロール解釈により由来を特定できないキーの誤適用を防ぐ。読取中のファイルの変更や互換読取の失敗では、再取得まで位置に依存するキーの解決を保留する。
 - protocol context 判定は可変の本文、件数、path、hash ではなく raw content の block 構造で行う。未知 content type、raw 添付、閉じ tag 欠落、余剰の自然文があれば通常 user message へ fail-open し、単独の environment / user instructions は従来どおり詳細表示用 context とする。strict 判定後に本文から file reference attachment が派生しても、raw 判定を覆さず context のまま扱う
 - 専用 context card は raw message index を消費して後続番号を維持するが、user 件数、sticky user、user 前後移動、role filter、branch anchor、全体 Search、ページ内検索、Resume / Handoff の通常依頼には含めない。展開本文は `textContent` で描画し、同一セッション自動更新では開閉状態を維持する
 - セッションタブの自動更新ボタンは、履歴の自動更新設定が有効なときだけ表示し、`off` / `preserve` / `follow` をクリックで循環する
@@ -848,7 +854,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - Codex の grouped diff / ファイル履歴 diff は、可能な限り `turn:<turn_id>` を使った `patchGroup` 単位のキーで同期する
   - `turn_id` がない Codex patch は `call_id`、`payload.timestamp`、JSONL record の `timestamp`、JSONL 行番号へ順にフォールバックする
   - Claude Code tool use 由来の patch は `tool_use.id` を優先し、欠如時は JSONL 行番号と同一行内の tool call index へフォールバックする
-  - 旧しおりキーの互換読み取りは行わない。キー生成規則変更前のしおりは付け直しを前提とする
+  - 旧しおりキーは、対応する互換処理で対象が同一と確認できた場合に再利用する。Claude Code の通知を含む履歴のバックアップ復元では、独立した差分カードとターン別に集約した差分カードを照合し、対象が一意に決まるしおりを復元する。
   - セッション削除時は該当セッションのしおりも削除し、Undo では削除前のしおりを復元する
 - Claude Code 拡張機能のしおり:
   - `codexHistoryViewer.claude.nativeBookmarks.enabled`（既定 OFF）で読み取り専用の自動反映を有効にする。Claude Code ソースと `ui.timeGuide.enabled` が有効な場合に表示する
@@ -2028,6 +2034,8 @@ npm run watch
 
 ### 5.2.1 検証
 
+本家拡張機能を調査するときは、手元に保管した配布物を参照する。ローカルの `AGENTS.md` に保存先の指定がある場合は、「テストと検証」の記載に従う。
+
 `typecheck` と `lint` は不足・変更されたローカライズ資産を生成してから検査する。生成処理は手編集を上書きせず、不正な翻訳入力でも停止する。生成を伴わない整合性検査には `npm run check:l10n` を使う。
 
 ```powershell
@@ -2053,7 +2061,7 @@ git diff --check
 - 公開配布を前提にする場合は `repository` を正しく設定することを推奨する
 - README用の `media/screenshot*.png` は配布VSIXへ含めない。README内の画像はpackage時にremote URLへ変換されるため、`.vscodeignore`で除外する
 - ローカル最終確認用の `.root-review-*` は `.gitignore` と `.vscodeignore` の双方で除外する。リリース前は完成したVSIXを展開し、private docs、source map、別VSIX、レビュー用一時ファイル等の開発専用ファイルが混入していないことを確認する
-- リリース時はREADMEの最新版・What's New・Security、CHANGELOG、SECURITYの推奨版・対策・更新日を照合する。依存の追加・差し替えではTHIRD_PARTY_NOTICESの対象と著作権・ライセンス表記も確認する。DEVELOPMENTの現行cache・解析versionは実装の定数と一致させ、過去版のリリース記録は書き換えない
+- リリース時は README の版数・What's New・Security、CHANGELOG の版数と変更点、SECURITY の推奨版・対策・更新日、THIRD_PARTY_NOTICES の同梱対象、docs/commands.md の操作説明を照合する。同梱依存を追加・差し替えた場合は、著作権とライセンスの表記も照合する。開発文書の現行 cache・解析 version は実装の定数と一致させる。過去版の記録は版別に保管する。
 - 文書を直した後はVSIXへの収録有無を確認する。README、CHANGELOG、SECURITY、THIRD_PARTY_NOTICES、docs/commands.mdは収録対象、DEVELOPMENTと私的設計書は除外対象である。収録文書を変更した場合は再作成したVSIXのハッシュと差分を改めて確認する
 
 ### 5.4 v2.11.0 リリースメモ（2026-08-14）

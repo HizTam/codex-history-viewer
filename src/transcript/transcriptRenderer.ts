@@ -4,6 +4,7 @@ import { extractClaudeSystemReminder } from "../chat/claudeSystemReminder";
 import { isClaudeCompactSummaryRecord } from "../chat/claudeCompactSummary";
 import { extractClaudeProgress } from "../chat/claudeProgress";
 import { getClaudeAdvisorStatusLabel, isClaudeAdvisorBlock, readClaudeAdvisorEvents } from "../chat/claudeAdvisor";
+import { isClaudeTranscriptNoticeRecord, readClaudeTranscriptNotice, type ClaudeTranscriptNotice } from "../chat/claudeTranscriptNotice";
 import { ClaudeQueuedInputTracker } from "../chat/claudeQueuedInput";
 import { renderAntigravityTranscript } from "./antigravityTranscriptRenderer";
 import * as path from "node:path";
@@ -47,6 +48,15 @@ interface CodexTranscriptState {
   readonly suppressedControlCallIds: Set<string>;
 }
 
+// Line ranges are zero-based and end-exclusive, matching TextDocument.lineAt.
+export type TranscriptLiteralLineRange = readonly [start: number, end: number];
+
+export interface TranscriptRenderResult {
+  content: string;
+  messageLineMap: Map<number, number>;
+  literalLineRanges?: readonly TranscriptLiteralLineRange[];
+}
+
 // Reads session JSONL and renders the session transcript as Markdown.
 export async function renderTranscript(
   fsPath: string,
@@ -58,7 +68,7 @@ export async function renderTranscript(
     displayCwd?: string | null;
     sessionInventory?: readonly SessionSummary[];
   },
-): Promise<{ content: string; messageLineMap: Map<number, number> }> {
+): Promise<TranscriptRenderResult> {
   if (path.extname(fsPath).toLowerCase() === ".db") return renderAntigravityTranscript(fsPath, options);
   const timeZone = options.timeZone;
 
@@ -97,6 +107,8 @@ export async function renderTranscript(
   const claudeThinkingState: { durationMs?: number } = {};
   const queuedInputs = new ClaudeQueuedInputTracker();
   const queuedChunks = new Map<number, string>();
+  const seenClaudeNotices = new Set<string>();
+  const literalChunks = new Map<number, number>();
   const codexState: CodexTranscriptState = {
     seenAsyncQuestionIds: new Set(),
     suppressedControlCallIds: new Set(),
@@ -115,6 +127,12 @@ export async function renderTranscript(
         queuedChunks.set(lines.length, input.inputId);
         const timestamp = typeof obj?.timestamp === "string" ? obj.timestamp : undefined;
         lines.push(`## ${t("chat.claudeQueuedInput")}${timestamp ? ` (${formatIsoToLocal(timestamp, timeZone, { withSeconds: true })})` : ""}\n\n${input.body}\n`);
+        continue;
+      }
+      if (isClaudeTranscriptNoticeRecord(obj)) {
+        const notice = readClaudeTranscriptNotice(obj, seenClaudeNotices);
+        if (obj.type === "system") claudeThinkingState.durationMs = undefined;
+        if (notice) appendClaudeTranscriptNotice(lines, notice, timeZone, literalChunks);
         continue;
       }
     }
@@ -148,7 +166,7 @@ export async function renderTranscript(
     }
   }
 
-  if (msgIndex === 0 && !Array.from(queuedChunks.values()).some((id) => queuedInputs.isVisible(id))) {
+  if (msgIndex === 0 && literalChunks.size === 0 && !Array.from(queuedChunks.values()).some((id) => queuedInputs.isVisible(id))) {
     lines.push(`(no user/assistant messages)`);
     lines.push(``);
   }
@@ -158,16 +176,45 @@ export async function renderTranscript(
   const messageByChunk = new Map(Array.from(messageLineMap, ([messageIndex, chunkLine]) => [chunkLine - 1, messageIndex]));
   let renderedLine = 1;
   const visibleLines: string[] = [];
+  const literalLineRanges: TranscriptLiteralLineRange[] = [];
   for (const [chunkIndex, chunk] of lines.entries()) {
     const inputId = queuedChunks.get(chunkIndex);
     if (inputId && !queuedInputs.isVisible(inputId)) continue;
-    visibleLines.push(chunk);
+    // Count the same line breaks the virtual document will display, including mixed-EOL tool output.
+    const normalizedChunk = chunk.replace(/\r\n?/gu, "\n");
+    visibleLines.push(normalizedChunk);
+    const literalLineCount = literalChunks.get(chunkIndex);
+    if (literalLineCount) literalLineRanges.push([renderedLine - 1, renderedLine - 1 + literalLineCount]);
     const messageIndex = messageByChunk.get(chunkIndex);
     if (messageIndex !== undefined) messageLineMap.set(messageIndex, renderedLine);
     renderedLine += 1;
-    for (let offset = chunk.indexOf("\n"); offset >= 0; offset = chunk.indexOf("\n", offset + 1)) renderedLine += 1;
+    for (let offset = normalizedChunk.indexOf("\n"); offset >= 0; offset = normalizedChunk.indexOf("\n", offset + 1)) renderedLine += 1;
   }
-  return { content: visibleLines.join("\n"), messageLineMap };
+  return { content: visibleLines.join("\n"), messageLineMap, ...(literalLineRanges.length ? { literalLineRanges } : {}) };
+}
+
+function appendClaudeTranscriptNotice(
+  lines: string[],
+  notice: ClaudeTranscriptNotice,
+  timeZone: string,
+  literalChunks: Map<number, number>,
+): void {
+  lines.push(`## ${notice.kind === "pluginNote" ? t("chat.claudeTranscriptNotice.pluginNote") : t("chat.claudeTranscriptNotice.modelFallback")}`, "");
+  if (notice.timestampIso) lines.push(`- ${t("chat.claudeTranscriptNotice.timestamp")} \`${formatIsoToLocal(notice.timestampIso, timeZone, { withSeconds: true })}\``, "");
+  let body: string;
+  if (notice.kind === "pluginNote") {
+    body = notice.body;
+  } else {
+    const { originalModel, fallbackModel } = notice;
+    body = notice.reason === "highDemand" ? t("chat.claudeTranscriptNotice.modelFallback.highDemand", originalModel, fallbackModel)
+      : notice.reason === "unavailable" ? t("chat.claudeTranscriptNotice.modelFallback.unavailable", originalModel, fallbackModel)
+      : notice.reason === "lastResort" ? t("chat.claudeTranscriptNotice.modelFallback.lastResort", originalModel, fallbackModel)
+      : t("chat.claudeTranscriptNotice.modelFallback.other", originalModel, fallbackModel);
+  }
+  const start = lines.length;
+  appendPlainTextCodeBlock(lines, body);
+  literalChunks.set(start, lines.length - start - 1);
+  if (notice.kind === "pluginNote" && notice.truncated) lines.push(t("chat.crossSession.truncated"), "");
 }
 
 async function renderCodexRecord(

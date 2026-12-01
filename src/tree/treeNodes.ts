@@ -259,7 +259,7 @@ export class PinnedDropHintNode {
 export interface SearchHit {
   progressId?: string;
   inputId?: string;
-  progressKind?: "narration" | "thinking" | "queuedInput";
+  progressKind?: "narration" | "thinking" | "queuedInput" | "pluginNote";
   messageIndex: number; // 1-based (display order for user/assistant)
   role: "user" | "assistant" | "developer" | "tool";
   source?: "message" | "toolArguments" | "toolOutput" | "annotationTag" | "annotationNote" | "customTitle" | "originalTitle";

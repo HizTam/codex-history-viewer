@@ -436,6 +436,7 @@ function formatLocationLabel(hit: {
   source?: SearchHit["source"];
 }): string {
   if (hit.inputId) return `[${t("chat.claudeQueuedInput")}]`;
+  if (hit.progressKind === "pluginNote") return `[${t("chat.claudeTranscriptNotice.pluginNote")}]`;
   if (hit.progressId) return `[${t(hit.progressKind === "queuedInput" ? "chat.antigravityProgress.queuedInput" : hit.progressKind === "thinking" ? "chat.claudeProgress.thinking" : "chat.claudeProgress.narration")}]`;
   if (
     hit.source === "annotationTag" ||

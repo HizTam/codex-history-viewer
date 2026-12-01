@@ -6,6 +6,7 @@ import ts from "typescript";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = "src/generated/storageContractFingerprint.ts";
+const decoderDirectory = "scripts/vendor/zstd";
 const entryPoints = [
   "src/services/historyService.ts", "src/services/searchIndexService.ts",
   "src/analysis/sessionAnalysisIndexService.ts", "src/storage/searchIndexStorage.ts",
@@ -16,7 +17,7 @@ const isUiBoundary = file => file === output || file === "src/i18n.ts" || file.s
   || file.startsWith("src/generated/") || file.startsWith("src/ui/") || file.startsWith("src/tree/");
 
 // Resolve the actual runtime dependency graph; timestamps and UI-only resources are not inputs.
-export function computeStorageContract(read = file => fs.readFileSync(file, "utf8")) {
+export function computeStorageContract(read = file => fs.readFileSync(file, "utf8"), readBytes = file => fs.readFileSync(file)) {
   const config = ts.readConfigFile(path.join(root, "tsconfig.json"), file => read(file));
   if (config.error) throw new Error("Cannot read storage contract compiler configuration.");
   const options = ts.parseJsonConfigFileContent(config.config, ts.sys, root).options;
@@ -45,10 +46,16 @@ export function computeStorageContract(read = file => fs.readFileSync(file, "utf
       const resolved = ts.resolveModuleName(name, absolute, options, ts.sys).resolvedModule;
       if (name.startsWith(".")) {
         if (!resolved) {
-          // The separately bundled decoder is represented by its package lock below.
+          // A fresh checkout has no generated fingerprint for the producer imports to resolve yet.
+          const relativeInput = path.relative(root, path.resolve(path.dirname(absolute), name)).split(path.sep).join("/");
+          if (relativeInput === output || relativeInput === output.slice(0, -3)) continue;
+          // The separately bundled decoder depends on source text and on the exact WASM bytes.
           if (name.endsWith("/vendor/zstd.cjs")) {
-            packages.add("node_modules/@hpcc-js/wasm-zstd");
             files.set("scripts/build-zstd.mjs", read(path.join(root, "scripts/build-zstd.mjs")));
+            const codec = decoderDirectory + "/codec.mjs";
+            const wasm = decoderDirectory + "/zstd.wasm";
+            files.set(codec, read(path.join(root, codec)));
+            files.set(wasm, crypto.createHash("sha256").update(readBytes(path.join(root, wasm))).digest("hex"));
             continue;
           }
           if (name.endsWith("package.json")) continue;
@@ -126,6 +133,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (file.endsWith(".ts") && !file.startsWith("generated/")) schedule();
     }));
     watchers.push(fs.watch(path.join(root, "package-lock.json"), schedule));
+    watchers.push(fs.watch(path.join(root, "scripts"), (_event, filename) => {
+      if (filename === "build-zstd.mjs") schedule();
+    }));
+    watchers.push(fs.watch(path.join(root, decoderDirectory), (_event, filename) => {
+      if (filename === "codec.mjs" || filename === "zstd.wasm") schedule();
+    }));
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, close);
   }
 }

@@ -7,6 +7,7 @@ const REPAIR_CHECKPOINT_INTERVAL = 1024;
 const TEXT_BLOCK_BYTES = 8 * 1024 * 1024;
 const ROLES: readonly IndexedSearchRole[] = ["user", "assistant", "developer", "tool"];
 const SOURCES: readonly IndexedSearchMessage["source"][] = ["message", "toolArguments", "toolOutput"];
+const PROGRESS_KINDS: readonly IndexedSearchMessage["progressKind"][] = [undefined, "narration", "thinking", "queuedInput", "pluginNote"];
 
 interface MessageExtra {
   readonly ordinal: number;
@@ -53,15 +54,15 @@ export async function packSearchMessages(
         !Number.isFinite(message.messageIndex)) throw new TypeError("Invalid indexed message");
     const role = ROLES.indexOf(message.role);
     const source = SOURCES.indexOf(message.source);
-    if (role < 0 || source < 0 ||
+    const progress = PROGRESS_KINDS.indexOf(message.progressKind);
+    if (role < 0 || source < 0 || progress < 0 ||
         (message.inputId !== undefined && typeof message.inputId !== "string") ||
-        (message.progressId !== undefined && typeof message.progressId !== "string") ||
-        (message.progressKind !== undefined && message.progressKind !== "narration" && message.progressKind !== "thinking" && message.progressKind !== "queuedInput")) {
+        (message.progressId !== undefined && typeof message.progressId !== "string")) {
       throw new TypeError("Invalid indexed message metadata");
     }
     messageIndexes[ordinal] = message.messageIndex;
-    const progress = message.progressKind === "narration" ? 1 : message.progressKind === "thinking" ? 2 : message.progressKind === "queuedInput" ? 3 : 0;
-    kinds[ordinal] = (role << 4) | (progress << 2) | source;
+    // Two bits for the source, three for progress or notice, and two for the role.
+    kinds[ordinal] = (role << 5) | (progress << 2) | source;
     if (message.inputId !== undefined || message.progressId !== undefined) {
       extras.push(Object.freeze({
         ordinal,
@@ -151,16 +152,16 @@ function createPackedReader(data: PackedData): PackedSearchMessageReader {
       const repairEnd = data.repairEnds[ordinal];
       const text = restoreSurrogates(readText(data.text, byteStart, byteEnd), data, repairStart, repairEnd);
       const kind = data.kinds[ordinal];
-      const progress = (kind >> 2) & 0x03;
+      const progressKind = PROGRESS_KINDS[(kind >> 2) & 0x07];
       const extra = data.extras[extraOrdinal]?.ordinal === ordinal ? data.extras[extraOrdinal++] : undefined;
       messages[ordinal] = Object.freeze({
         messageIndex: data.messageIndexes[ordinal],
-        role: ROLES[kind >> 4],
+        role: ROLES[kind >> 5],
         source: SOURCES[kind & 0x03],
         text,
         ...(extra?.inputId !== undefined ? { inputId: extra.inputId } : {}),
         ...(extra?.progressId !== undefined ? { progressId: extra.progressId } : {}),
-        ...(progress ? { progressKind: progress === 1 ? "narration" as const : progress === 2 ? "thinking" as const : "queuedInput" as const } : {}),
+        ...(progressKind ? { progressKind } : {}),
       });
       byteStart = byteEnd;
       repairStart = repairEnd;

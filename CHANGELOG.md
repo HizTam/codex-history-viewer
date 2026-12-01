@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.0.1] - 2026-12-01
+
+### Added
+
+- Added a **Context compaction summary** label to Claude Code compaction summaries in the Session Viewer's detailed view.
+- Added support for Claude Code's named plugin notes in the Session Viewer's detailed view, history search, and **Open Session as Markdown**.
+- Added automatic model switch notices for Claude Code in the Session Viewer's detailed view and **Open Session as Markdown**. Each notice shows the previous and replacement models, along with the reason when recognized.
+
+### Fixed
+
+- Fixed incorrect message positions in **Open Session as Markdown** when the history contains mixed line endings.
+- Fixed Claude Code turn grouping when a saved notification appears between records for the same response.
+
+### Security
+
+- Updated the bundled Zstandard decoder to 1.6.0 to address CVE-2026-124851 in compressed Codex histories.
+
+The first search after updating may take longer while the search index is rebuilt.
+
 ## [3.0.0] - 2026-11-22
 
 ### Added

@@ -1,6 +1,7 @@
 import { normalizeHistoryViewMode } from "./types/historyViewMode";
 import { UI_COMMAND_ALIASES } from "./generated/uiCommandAliases";
 import { isClaudeProgressId } from "./chat/claudeProgress";
+import { isClaudeTranscriptNoticeId } from "./chat/claudeTranscriptNotice";
 import { isAntigravityProgressId } from "./antigravity/antigravityIdentity";
 import { antigravityReader } from "./antigravity/antigravityReader";
 import { isClaudeQueuedInputId } from "./chat/claudeQueuedInput";
@@ -1331,7 +1332,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     vscode.workspace.registerTextDocumentContentProvider(transcriptProvider.scheme, transcriptProvider),
     vscode.languages.registerDocumentLinkProvider(
       { scheme: transcriptProvider.scheme },
-      new TranscriptDocumentLinkProvider(transcriptProvider.scheme, projectAssociationStore),
+      new TranscriptDocumentLinkProvider(transcriptProvider.scheme, projectAssociationStore, document => transcriptProvider.getLiteralLineRanges(document)),
     ),
     vscode.workspace.onDidCloseTextDocument((document) => {
       transcriptProvider.releaseDocument(document.uri);
@@ -9289,7 +9290,8 @@ function sanitizeSessionPageSearchSeed(value: unknown): SessionPageSearchSeed | 
     caseSensitive: source.caseSensitive === true,
     ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
     ...(source.autoOpen === false ? { autoOpen: false } : {}),
-    ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),
+    ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId) ||
+      isClaudeTranscriptNoticeId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),
     ...(isClaudeQueuedInputId(source.preferredInputId) ? { preferredInputId: source.preferredInputId } : {}),
   };
 }
