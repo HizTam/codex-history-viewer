@@ -196,6 +196,10 @@ export function isCodexUserInstructionsMessageText(text: string): boolean {
   return isSingleXmlLikeBlock(text, "user_instructions");
 }
 
+export function isCodexEnvironmentContextText(text: string): boolean {
+  return isSingleXmlLikeBlock(text, "environment_context", true);
+}
+
 export function getClaudeRequestInterruptedScope(text: string): "request" | "toolUse" | null {
   const normalized = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
   if (normalized === "[Request interrupted by user]") return "request";
@@ -207,8 +211,9 @@ export function isClaudeRequestInterruptedMessageText(text: string): boolean {
   return getClaudeRequestInterruptedScope(text) !== null;
 }
 
-function isSingleXmlLikeBlock(text: string, tagName: string): boolean {
-  const normalized = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+function isSingleXmlLikeBlock(text: string, tagName: string, ignoreTagCase = false): boolean {
+  const trimmed = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const normalized = ignoreTagCase ? trimmed.toLowerCase() : trimmed;
   if (!normalized) return false;
   const openTag = `<${tagName}>`;
   const closeTag = `</${tagName}>`;

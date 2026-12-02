@@ -47,6 +47,7 @@ import type { ChatTurnTimelineMode, ImagesConfig } from "../settings";
 import { tryReadSessionMeta } from "../sessions/sessionSummary";
 import {
   isBoilerplateUserMessageText,
+  isCodexEnvironmentContextText,
 } from "../utils/textUtils";
 import { buildToolPresentation } from "../tools/toolSemantics";
 import { extractClaudeCompactUserText, isClaudeCompactSummaryRecord, isClaudeHumanTurnStart } from "./claudeCompactSummary";
@@ -332,6 +333,11 @@ async function readTimelineItems(
   return { ...timeline, ...(codexHasRollback ? { codexHasRollback: true } : {}) };
 }
 
+interface MatchedToolCall {
+  readonly item: ChatToolItem;
+  readonly hasDisplayableArguments: boolean;
+}
+
 export async function createChatTimelineRecordAccumulator(
   fsPath: string,
   source: "codex" | "claude",
@@ -343,7 +349,7 @@ export async function createChatTimelineRecordAccumulator(
   const pastedPromptResolver = source === "claude" ? await createClaudePastedPromptResolver(fsPath) : undefined;
 
   const items: ChatTimelineItem[] = [];
-  const toolByCallId = new Map<string, ChatToolItem>();
+  const toolByCallId = new Map<string, MatchedToolCall>();
   const suppressedCodexToolCallIds = new Set<string>();
   const seenCodexAsyncQuestionIds = new Set<string>();
   const codexQuestionReplyResolver = new CodexQuestionReplyResolver();
@@ -808,7 +814,7 @@ function detectHistorySourceFromPath(fsPath: string): "codex" | "claude" {
 async function indexCodexTimelineRecord(
   obj: any,
   items: ChatTimelineItem[],
-  toolByCallId: Map<string, ChatToolItem>,
+  toolByCallId: Map<string, MatchedToolCall>,
   suppressedToolCallIds: Set<string>,
   questionReplyResolver: CodexQuestionReplyResolver,
   pendingPatchGroups: Map<string, PendingPatchGroup>,
@@ -936,6 +942,7 @@ async function indexCodexTimelineRecord(
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(memoryCitation ? { memoryCitation } : {}),
       ...(citationOnly ? { codexAnswerRestricted: true } : {}),
+      ...(protocolContextText && isCodexEnvironmentContextText(protocolContextText) ? { isCodexEnvironmentContext: true } : {}),
       isContext,
     };
     items.push(item);
@@ -957,6 +964,7 @@ async function indexCodexTimelineRecord(
     const name = typeof obj?.payload?.name === "string" ? obj.payload.name : payloadType;
     const callId = typeof obj?.payload?.call_id === "string" ? obj.payload.call_id : undefined;
     const argumentsText = stringifyToolPayload(obj?.payload?.arguments ?? obj?.payload?.input);
+    const hasDisplayableArguments = !includeDetails && hasUnnamedToolDetail(name, argumentsText);
     const ts = typeof obj?.timestamp === "string" ? obj.timestamp : undefined;
     const messageIndex = currentMessageIndex();
 
@@ -969,11 +977,12 @@ async function indexCodexTimelineRecord(
       callId,
       ...(includeDetails && argumentsText ? { argumentsText } : {}),
       ...(!includeDetails && hasText(argumentsText) ? { detailsOmitted: true } : {}),
+      ...(hasDisplayableArguments ? { hasDisplayableDetails: true } : {}),
     };
     if (!includeDetails) tool.presentation = buildToolPresentation({ ...tool, argumentsText });
     items.push(tool);
     observeCodexItemTurn(turnState, turnId, ts);
-    if (callId) toolByCallId.set(callId, tool);
+    if (callId) toolByCallId.set(callId, { item: tool, hasDisplayableArguments });
 
     const customApplyPatchInput = readCodexCustomApplyPatchInput(obj);
     if (customApplyPatchInput !== undefined) {
@@ -1058,6 +1067,7 @@ async function indexCodexTimelineRecord(
       callId: standalone.callId,
       ...(includeDetails && standalone.argumentsText ? { argumentsText: standalone.argumentsText } : {}),
       ...(!includeDetails && hasText(standalone.argumentsText) ? { detailsOmitted: true } : {}),
+      ...(!includeDetails && hasUnnamedToolDetail(standalone.name, standalone.argumentsText) ? { hasDisplayableDetails: true } : {}),
       ...(standalone.execution ? { execution: standalone.execution } : {}),
       ...(standalone.attachments.length > 0 ? { attachments: standalone.attachments } : {}),
     };
@@ -1073,7 +1083,7 @@ async function indexCodexTimelineRecord(
 function indexCodexEventRecord(
   obj: any,
   items: ChatTimelineItem[],
-  toolByCallId: Map<string, ChatToolItem>,
+  toolByCallId: Map<string, MatchedToolCall>,
   pendingPatchGroups: Map<string, PendingPatchGroup>,
   fileChangeDeduper: CodexFileChangeEventDeduper,
   nextMessageIndex: () => number,
@@ -1288,7 +1298,7 @@ async function indexClaudeTimelineRecord(
   obj: any,
   role: "user" | "assistant",
   items: ChatTimelineItem[],
-  toolByCallId: Map<string, ChatToolItem>,
+  toolByCallId: Map<string, MatchedToolCall>,
   pendingPatchGroups: Map<string, PendingPatchGroup>,
   nextMessageIndex: () => number,
   currentMessageIndex: () => number,
@@ -1519,6 +1529,7 @@ async function indexClaudeTimelineRecord(
     const callId = toolCall.callId;
     const argumentsText = toolCall.argumentsText ? normalizeText(toolCall.argumentsText) : undefined;
     const messageIndex = currentMessageIndex();
+    const hasDisplayableArguments = !includeDetails && hasUnnamedToolDetail(name, argumentsText);
     const tool: ChatToolItem = {
       type: "tool",
       messageIndex,
@@ -1529,10 +1540,11 @@ async function indexClaudeTimelineRecord(
       ...buildClaudeSentFiles(name, argumentsText, callId || `line:${lineIndex}:tool:${toolCallIndex}`),
       ...(includeDetails && argumentsText ? { argumentsText } : {}),
       ...(!includeDetails && hasText(argumentsText) ? { detailsOmitted: true } : {}),
+      ...(hasDisplayableArguments ? { hasDisplayableDetails: true } : {}),
     };
     if (!includeDetails) tool.presentation = buildToolPresentation({ ...tool, argumentsText });
     items.push(tool);
-    if (callId) toolByCallId.set(callId, tool);
+    if (callId) toolByCallId.set(callId, { item: tool, hasDisplayableArguments });
     registerClaudeToolTurn(claudeTurnState, callId, turnId);
     observeCodexItemTurn(claudeTurnState?.turnState, turnId, ts);
 
@@ -3038,11 +3050,11 @@ function stringifyToolPayload(value: unknown): string | undefined {
 }
 
 function attachToolExecution(
-  toolByCallId: Map<string, ChatToolItem>,
+  toolByCallId: Map<string, MatchedToolCall>,
   callId: string,
   execution: ChatToolExecution,
 ): void {
-  const tool = toolByCallId.get(callId);
+  const tool = toolByCallId.get(callId)?.item;
   if (!tool) return;
   mergeToolExecutionIntoItem(tool, execution);
 }
@@ -3196,7 +3208,7 @@ function normalizeToolMetaText(value: unknown): string | undefined {
 
 function attachOrPushToolOutput(
   items: ChatTimelineItem[],
-  toolByCallId: Map<string, ChatToolItem>,
+  toolByCallId: Map<string, MatchedToolCall>,
   params: {
     callId?: string;
     outputText?: string;
@@ -3220,10 +3232,16 @@ function attachOrPushToolOutput(
     execution,
     attachments = [],
   } = params;
-  if (callId && toolByCallId.has(callId)) {
-    const tool = toolByCallId.get(callId)!;
+  const matched = callId ? toolByCallId.get(callId) : undefined;
+  if (matched) {
+    const tool = matched.item;
     if (includeDetails) tool.outputText = outputText;
-    else if (hasText(outputText)) tool.detailsOmitted = true;
+    else {
+      if (hasText(outputText)) tool.detailsOmitted = true;
+      // Full mode replaces the output for this call, so only the latest output counts toward the notice.
+      if (matched.hasDisplayableArguments || hasUnnamedToolDetail(tool.name, outputText)) tool.hasDisplayableDetails = true;
+      else delete tool.hasDisplayableDetails;
+    }
     if (attachments.length > 0) tool.attachments = [...(tool.attachments ?? []), ...attachments];
     mergeToolExecutionIntoItem(tool, execution ?? extractToolExecutionFromText(outputText));
     updateClaudeSentFilesResult(tool, outputText,
@@ -3246,6 +3264,7 @@ function attachOrPushToolOutput(
     callId,
     ...(includeDetails && outputText ? { outputText } : {}),
     ...(!includeDetails && hasText(outputText) ? { detailsOmitted: true } : {}),
+    ...(!includeDetails && hasUnnamedToolDetail(fallbackName, outputText) ? { hasDisplayableDetails: true } : {}),
     ...(resolvedExecution ? { execution: resolvedExecution } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
@@ -4625,4 +4644,8 @@ function normalizeText(s: string): string {
 
 function hasText(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
+}
+
+export function hasUnnamedToolDetail(name: string, value: unknown): boolean {
+  return !/\S/u.test(name) && typeof value === "string" && /\S/u.test(value);
 }

@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.0.2] - 2026-12-02
+
+### Added
+
+- Added an optional History filter to hide Codex sessions that contain only metadata. It is off by default and saved per VS Code workspace. Toggle it from **... > Codex > Hide Metadata-only Sessions** or **Filter History...**. When a message is added to a session, it can appear again after History refreshes. ([#26](https://github.com/HizTam/codex-history-viewer/issues/26))
+- Added a notice card for empty Session Viewer timelines. The card identifies available details such as the execution environment or tool execution records and offers a **Show details** button. If the session has no conversation or details to display, the card explains that the timeline is empty.
+
+### Security
+
+- Updated the build-only `minimatch` dependency used for VSIX packaging to 11.0.10 to address CVE-2026-118764 and CVE-2026-140006.
+
+The first History load after updating may take longer while the history cache is rebuilt.
+
 ## [3.0.1] - 2026-12-01
 
 ### Added

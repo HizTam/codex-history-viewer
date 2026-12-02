@@ -1126,6 +1126,64 @@ body.turnTimelineEnabled #timeline {
   padding-bottom: 14px;
 }
 
+#timeline:has(> .timelineEmptyCard) {
+  align-items: center;
+  padding-block-start: 18px;
+}
+
+.timelineEmptyCard {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  max-inline-size: min(32rem, 100%);
+  padding: 16px 20px;
+  border: 1px solid var(--vscode-contrastBorder, var(--chv-border));
+  border-radius: 8px;
+  background: var(--chv-assistant-bg);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.timelineEmptyCardMessage {
+  display: grid;
+  gap: 5px;
+}
+
+.timelineEmptyCardMessage h2,
+.timelineEmptyCardMessage p {
+  margin: 0;
+}
+
+.timelineEmptyCardMessage p {
+  text-wrap: balance;
+}
+
+.timelineEmptyCardMessage h2 {
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+.timelineEmptyCardButton {
+  max-inline-size: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+  border-radius: 3px;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.timelineEmptyCardButton:hover {
+  background: var(--vscode-button-hoverBackground, var(--vscode-button-background));
+}
+
+.timelineEmptyCardButton:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
 .chatTurn {
   display: flex;
   flex-direction: column;

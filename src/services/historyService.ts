@@ -9,6 +9,7 @@ import { discoverSessionFiles, type DiscoveredSessionFile } from "../sessions/se
 import type { HistoryIndex, HistoryRoots, SessionSummary } from "../sessions/sessionTypes";
 import {
   buildSessionSummary,
+  hasValidCodexMetadataOnlyFields,
   rebuildCodexHistoryBasePreview,
   tryReadSessionMeta,
 } from "../sessions/sessionSummary";
@@ -58,7 +59,7 @@ interface HistoryInputStamp {
   readonly size: number;
 }
 
-const SUMMARY_CACHE_ALGO_VERSION = 32;
+const SUMMARY_CACHE_ALGO_VERSION = 34;
 const HISTORY_REFRESH_CONCURRENCY = 4;
 
 interface CacheFileV9 {
@@ -2193,6 +2194,7 @@ function buildSessionSummaryFingerprint(
   const summaryFingerprint = buildCanonicalFingerprint("history-session-summary:v2", [
     summary.fsPath,
     summary.fileSizeBytes,
+    summary.codexMetadataOnly,
     summary.codexRollbackRevision,
     summary.cacheKey,
     summary.identityKey,
@@ -2400,6 +2402,8 @@ function normalizeCachedEntry(value: unknown, storageKey: string): CacheEntryV1 
   }
   const summary = normalizeCachedSummary(value.summary, storageKey);
   if (!summary) return null;
+  if (summary.codexMetadataOnly === true &&
+      (size === 0 || (summary.fileSizeBytes !== undefined && summary.fileSizeBytes !== size))) return null;
   if (summary.source === "antigravity") {
     return { mtimeMs, size, summary: { ...summary, fileSizeBytes: size, meta: {
       id: summary.meta.id, timestampIso: typeof summary.meta.timestampIso === "string" ? summary.meta.timestampIso : undefined,
@@ -2484,6 +2488,7 @@ function normalizeCachedSummary(value: unknown, storageKey: string): SessionSumm
     !hasValidOptionalCachedSummaryStrings(value) ||
     !hasValidCachedPreviewMessages(value.previewMessages) ||
     !hasValidCachedInferredYmd(value.inferredYmd) ||
+    (value.codexMetadataOnly !== undefined && !isConsistentMetadataOnlyCacheSummary(value, value.meta, value.previewMessages)) ||
     (value.codexRollbackRevision !== undefined &&
       (value.source !== "codex" || !Number.isSafeInteger(value.codexRollbackRevision) || Number(value.codexRollbackRevision) <= 0))
   ) {
@@ -2502,6 +2507,17 @@ function normalizeCachedSummary(value: unknown, storageKey: string): SessionSumm
       text: message.text,
     })),
   };
+}
+
+function isConsistentMetadataOnlyCacheSummary(
+  summary: Record<string, unknown>,
+  meta: Record<string, unknown>,
+  previews: readonly unknown[],
+): boolean {
+  return summary.codexMetadataOnly === true && summary.source === "codex" && previews.length === 0 &&
+    summary.lastActivityAtIso === undefined && summary.codexRollbackRevision === undefined &&
+    meta.historySource === "codex" && hasValidCodexMetadataOnlyFields(meta) &&
+    [meta.codexAgent, meta.codexFork, meta.codexHistoryBase, meta.claudeAgent, meta.antigravity].every(field => field === undefined);
 }
 
 function hasRequiredCachedSummaryStrings(value: Record<string, unknown>): boolean {

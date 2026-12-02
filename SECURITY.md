@@ -1,6 +1,6 @@
 # Security Policy
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
 
 ## Supported Versions
 
@@ -8,7 +8,8 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 
 | Version | Security status |
 | --- | --- |
-| 3.0.1 and later | Recommended. Includes the Zstandard fix for CVE-2026-124851 and the renderer and development toolchain updates listed below. |
+| 3.0.2 and later | Recommended. Includes the Zstandard fix for CVE-2026-124851, the renderer updates, and the [build-only `minimatch` fix](#development-dependency-advisories). |
+| 3.0.1 | Includes the Zstandard fix for CVE-2026-124851 and the renderer updates. The 3.0.1 source uses `minimatch@10.2.6` for VSIX packaging. Use 3.0.2 or later for the packaging fix. |
 | 2.19.0 through 3.0.0 | Includes the previous Markdown, diagram-rendering, and development toolchain updates. Upgrade to 3.0.1 or later for the Zstandard fix. |
 | 2.15.0 through 2.18.x | Predates the Markdown reference-parsing and diagram dependency updates in 2.19.0; upgrade to 3.0.1 or later. Source builds also require a patched Node.js toolchain. |
 | 2.14.2 | Includes the js-yaml replacement and earlier rendering safeguards, but predates the dependency updates in 2.15.0; upgrade to 3.0.1 or later. |
@@ -19,9 +20,9 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 | 1.2.2 through 2.7.x | Does not include all current Markdown and KaTeX dependency security updates; upgrade to 3.0.1 or later. |
 | 1.2.1 and earlier | Do not install or redistribute historical VSIX files. |
 
-## Dependencies Bundled in 3.0.1
+## Dependencies Bundled in 3.0.2
 
-Version 3.0.1 retains the Markdown and diagram-rendering dependencies from 3.0.0 and updates the local Zstandard decoder. The Markdown renderer and the sanitizer and math renderer used by Mermaid were last updated in 2.19.0.
+Version 3.0.2 retains the dependencies bundled in 3.0.1, including the Zstandard 1.6.0 decoder. The Markdown renderer and the sanitizer and math renderer used by Mermaid were last updated in 2.19.0.
 
 | Component | Bundled version | Use |
 | --- | --- | --- |
@@ -46,12 +47,12 @@ This notice concerns the development/build runtime. Installed extensions run on 
 
 ### Development dependency advisories
 
-As of 2026-11-10, the development dependencies used through the VSIX packaging tool, `@vscode/vsce`, have the following advisory status:
+As of 2026-12-02, the development dependencies used through the VSIX packaging tool, `@vscode/vsce`, have the following advisory status:
 
-- `minimatch@10.2.6` is within the affected range for [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249). It is retained to match the packaging tool's current version 10 requirement. The advisory requires `optimizationLevel` of 2 or higher; the checked packaging calls use the default level of 1.
+- Codex History Viewer 3.0.2 pins `minimatch@11.0.10` through an override scoped to `@vscode/vsce`. This version is outside the affected ranges for [CVE-2026-118764](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [CVE-2026-140006](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 - `qs`, used through `typed-rest-client`, is updated from 6.16.0 to 6.17.1 in Codex History Viewer 2.20.2, resolving [GHSA-6pq8-jhm2-2vcw](https://github.com/advisories/GHSA-6pq8-jhm2-2vcw). The updated version is outside the advisory's affected range.
 
-The affected minimatch version remains in the development lock file. These development dependencies and the packaging tool are not included in the extension's VSIX. The call-path checks above do not establish that all development dependencies are free of vulnerabilities.
+The packaging tool and these dependencies are used at build time. Release verification checks the resolved lock file and compares the full VSIX file list when the packaging override changes.
 
 ### Remote Codex App Server maintenance (experimental)
 
@@ -86,6 +87,8 @@ Mermaid source from session files is treated as untrusted input. Rendering uses 
 Generated SVG is parsed and validated before it is inserted into the Session Viewer. Executable or externally loaded content, event-handler attributes, unsafe URLs, and unsafe CSS are rejected. XML Base attributes are removed so that internal fragment references cannot be resolved as external resources. SVG export is independently validated again by the extension host, which rejects XML Base attributes and link elements without trusting the Session Viewer's sanitizer. PNG export is bounded by dimension and pixel-count limits, and files are written only to a location selected through the VS Code save dialog.
 
 Rendering and export also enforce limits on Mermaid source length, diagrams per message, graph edges, generated SVG structure, and exported image size. Inputs that exceed rendering limits fall back to source display or a bounded error state instead of bypassing these checks.
+
+The Mermaid 11.17.2 distribution includes modules from `lodash-es@4.17.23`. Version-based scans flag that version for [CVE-2026-4800](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) and [CVE-2026-2950](https://github.com/advisories/GHSA-f23m-r3pf-42rh). For the 3.0.2 Webview bundle, a module inventory and a bundle hash comparison confirmed zero instances of the affected functions. Check applicability again whenever the renderer bundle changes.
 
 ### js-yaml used by Mermaid
 
@@ -158,6 +161,10 @@ If SQLite mode is enabled but cannot be used, the extension falls back to file-b
 The extension reads supported local Antigravity databases through a dedicated Worker using read-only connections. It validates the file location and expected database structure and disables SQLite extension loading. SQLite can create or update WAL and shared-memory sidecar files during read-only access to a WAL-mode database. The extension treats those sidecar operations as part of SQLite's normal access. [SQLite read-only WAL databases](https://sqlite.org/wal.html#read_only_databases)
 
 Reading Antigravity history and writing a generated SQLite cache are separate operations. Antigravity histories can be read in file-based cache mode when the host supports the reader. Extension-managed annotations and generated data are stored separately from the source database.
+
+### Metadata-only Codex sessions
+
+The optional History filter reads local Codex records and hides a session only when it can verify that the file contains a single valid standalone metadata record. The filter controls visibility in the History view and stores its toggle in VS Code workspace state.
 
 ### Codex usage-limit and credit displays
 

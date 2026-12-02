@@ -39,7 +39,8 @@ Each source toggle requires its named source to be enabled. With two history sou
 
 | Command (EN label) | Command ID | Description |
 | --- | --- | --- |
-| Filter History... | `codexHistoryViewer.filterHistory` | Opens the History filter picker (date range/projects/source/display target/tags/compression). |
+| Filter History... | `codexHistoryViewer.filterHistory` | Opens the History filter picker (date range/projects/source/display target/tags/compression/metadata-only Codex sessions). |
+| Hide Metadata-only Codex Sessions | `codexHistoryViewer.toggleHistoryMetadataOnlyFilter` | Toggles the History tree filter from **Filter History...** or **... > Codex > Hide Metadata-only Sessions** in the History toolbar. Off by default. |
 | Change History Presentation... | `codexHistoryViewer.configureHistoryView` | Chooses a layout, project display, or project scope option to change while preserving other conditions. |
 | Change Pinned Presentation... | `codexHistoryViewer.configurePinnedView` | Chooses a Pinned project display or scope option to change without affecting History. |
 | History Compression: Compressed + Uncompressed | `codexHistoryViewer.setHistoryCompressionAll` | Clears the compression filter. Available from History's **... > Compression** menu. |
@@ -60,7 +61,7 @@ Each source toggle requires its named source to be enabled. With two history sou
 | Toggle Claude Code Source Filter | `codexHistoryViewer.toggleHistorySourceClaude` | Toggles Claude Code in the active source filter. |
 | Cycle Source Filter | `codexHistoryViewer.cycleHistorySourceFilter` | Cycles History through all enabled sources and each enabled source individually, including Antigravity. |
 | Show All Sources | `codexHistoryViewer.clearHistorySourceFilter` | Clears source-only filtering and shows enabled sources. |
-| Clear History Filters | `codexHistoryViewer.clearHistoryFilter` | Resets History date, explicit project, source, display-target, tag, and compression filters. The Current Project Group scope remains active when selected. |
+| Clear History Filters | `codexHistoryViewer.clearHistoryFilter` | Resets History date, explicit project, source, display-target, tag, compression, and metadata-only filters. The Current Project Group scope remains active when selected. |
 | Clear History Tag Filter | `codexHistoryViewer.clearHistoryTagFilter` | Removes the active History tag filter. |
 | Cycle History Display Target | `codexHistoryViewer.filterHistoryDisplayTarget` | Cycles History and its Search scope through the available display targets. With Codex archive support enabled, the order is active only, active + archived, archived only, hidden only, and all. |
 | History Display Target: Active Only | `codexHistoryViewer.setHistoryDisplayTargetActiveVisible` | Shows non-hidden sessions from normal session locations only. |
@@ -87,6 +88,8 @@ Each source toggle requires its named source to be enabled. With two history sou
 Archived display targets are unavailable when Codex archived sessions are disabled or a view is limited to Claude Code or Antigravity. In those cases, the cycle contains Active Only, Hidden Only, and All.
 
 Compression choices are also available in **Filter History...**. They affect the History target used by Search and History Insights; Pinned retains its own filters. Reading Codex `.jsonl.zst` files requires the experimental **Include compressed Codex histories** setting, which is disabled by default.
+
+The **Codex** submenu is available whenever Codex is enabled in the extension's source settings. **Filter History...** offers the metadata-only option when the current History source filter includes Codex. The metadata-only filter applies to the History tree. Its saved setting applies across the projects you browse in the same VS Code workspace and is restored in both startup modes. Metadata-only sessions may appear at startup until the current Codex history has been verified. After a message is added and History refreshes, the session can appear again if it meets the other active filters.
 
 ## Sorting Commands
 
@@ -182,6 +185,8 @@ Use **Load more** in Agent Runs to display additional items beyond the initial d
 For Codex, use **Open Settings > Session View > Usage limits** to select **Weekly limit**, **5-hour limit**, and **Credits** individually. The display is off by default and requires Basic or Live turn timeline mode.
 
 ## Session Actions
+
+When the Session Viewer timeline is empty, the card's **Show details** button opens any available details, such as environment or tool records. When the session has no conversation or details to display, the card shows an empty-state message.
 
 The toggle immediately to the right of **Custom Title** switches the current viewer between a dedicated tab and a temporary tab. Its tooltip shows the current state: **Dedicated tab** or **Temporary tab**. It preserves the displayed history and its scroll, selection, search, and expanded cards. Other temporary tabs remain unchanged. Selecting a new history reuses the most recently active temporary tab; an already open dedicated tab for that history takes precedence. Multiple temporary tabs survive window restoration when **Restore extension tabs after reload** is enabled, and changing tab mode preserves Branch Navigation. This header control has no Command Palette command and is independent of pinning.
 

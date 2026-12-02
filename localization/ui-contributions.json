@@ -2466,6 +2466,28 @@
     {
       "expandLocales": false,
       "value": {
+        "command": "codexHistoryViewer.toggleHistoryMetadataOnlyFilter",
+        "title": "%cmd.toggleHistoryMetadataOnlyFilter%",
+        "category": "%cmd.category%"
+      }
+    },
+    {
+      "expandLocales": true,
+      "titleKey": "ui.command.historyMenuMetadataOnlyChecked",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnlyChecked"
+      }
+    },
+    {
+      "expandLocales": true,
+      "titleKey": "ui.command.historyMenuMetadataOnly",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnly"
+      }
+    },
+    {
+      "expandLocales": false,
+      "value": {
         "command": "codexHistoryViewer.setHistoryCompressionAll",
         "title": "%cmd.setHistoryCompressionAll%",
         "category": "%cmd.category%"
@@ -2686,6 +2708,13 @@
       "titleKey": "ui.submenu.historyCompressionSubmenu",
       "value": {
         "id": "codexHistoryViewer.historyCompressionSubmenu.{locale}"
+      }
+    },
+    {
+      "expandLocales": true,
+      "titleKey": "ui.submenu.historyCodexSubmenu",
+      "value": {
+        "id": "codexHistoryViewer.historyCodexSubmenu.{locale}"
       }
     }
   ],
@@ -4791,6 +4820,30 @@
       "expandLocales": false,
       "menu": "commandPalette",
       "value": {
+        "command": "codexHistoryViewer.toggleHistoryMetadataOnlyFilter",
+        "when": "false"
+      }
+    },
+    {
+      "expandLocales": true,
+      "menu": "commandPalette",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnlyChecked",
+        "when": "false"
+      }
+    },
+    {
+      "expandLocales": true,
+      "menu": "commandPalette",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnly",
+        "when": "false"
+      }
+    },
+    {
+      "expandLocales": false,
+      "menu": "commandPalette",
+      "value": {
         "command": "codexHistoryViewer.setHistoryCompressionAll",
         "when": "false"
       }
@@ -5802,6 +5855,15 @@
     },
     {
       "expandLocales": true,
+      "menu": "view/title",
+      "value": {
+        "submenu": "codexHistoryViewer.historyCodexSubmenu.{locale}",
+        "when": "view == codexHistoryViewer.historyView && {localeCondition} && codexHistoryViewer.availableSourceCodex",
+        "group": "3_historySourceOptions@1"
+      }
+    },
+    {
+      "expandLocales": true,
       "menu": "view/item/context",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.openCodexAgentParent",
@@ -6392,6 +6454,24 @@
         "command": "codexHistoryViewer.ui.{locale}.historyMenuDisplayTargetAllChecked",
         "when": "view == codexHistoryViewer.historyView && codexHistoryViewer.historyDisplayTarget == 'all' && {localeCondition}",
         "group": "6_historyVisibility@5"
+      }
+    },
+    {
+      "expandLocales": true,
+      "menu": "codexHistoryViewer.historyCodexSubmenu.{locale}",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnlyChecked",
+        "when": "view == codexHistoryViewer.historyView && {localeCondition} && codexHistoryViewer.availableSourceCodex && codexHistoryViewer.hideCodexMetadataOnly",
+        "group": "1_historyCodex@1"
+      }
+    },
+    {
+      "expandLocales": true,
+      "menu": "codexHistoryViewer.historyCodexSubmenu.{locale}",
+      "value": {
+        "command": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnly",
+        "when": "view == codexHistoryViewer.historyView && {localeCondition} && codexHistoryViewer.availableSourceCodex && !codexHistoryViewer.hideCodexMetadataOnly",
+        "group": "1_historyCodex@1"
       }
     },
     {
@@ -7090,6 +7170,16 @@
       "expandLocales": true,
       "id": "codexHistoryViewer.ui.{locale}.historyMenuCompressionAll",
       "target": "codexHistoryViewer.setHistoryCompressionAll"
+    },
+    {
+      "expandLocales": true,
+      "id": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnlyChecked",
+      "target": "codexHistoryViewer.toggleHistoryMetadataOnlyFilter"
+    },
+    {
+      "expandLocales": true,
+      "id": "codexHistoryViewer.ui.{locale}.historyMenuMetadataOnly",
+      "target": "codexHistoryViewer.toggleHistoryMetadataOnlyFilter"
     },
     {
       "expandLocales": true,

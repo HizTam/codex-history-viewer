@@ -47,6 +47,7 @@ import {
 } from "../sessions/sessionFileSizeSort";
 import type { DateScope } from "../types/dateScope";
 import { getConfig, type CodexHistoryViewerConfig } from "../settings";
+import { isSourceInventoryComplete } from "../sessions/sourceInventory";
 import { normalizeProjectKey } from "../utils/fsUtils";
 import { formatSessionFileSize } from "../utils/formatBytes";
 import { safeDisplayPath, truncateByDisplayWidth } from "../utils/textUtils";
@@ -139,6 +140,7 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
   private sourceFilter: SessionSourceFilter;
   private tagFilter: string[];
   private compressionFilter: HistoryCompressionFilter = "all";
+  private hideCodexMetadataOnly = false;
   private displayTarget: HistoryDisplayTarget;
   private sortOrder: HistorySortOrder;
   private initialLoadComplete = false;
@@ -310,6 +312,12 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
     this.compressionFilter = filter;
   }
 
+  public setHideCodexMetadataOnly(hide: boolean): void {
+    if (this.hideCodexMetadataOnly === hide) return;
+    this.hideCodexMetadataOnly = hide;
+    this.clearSessionDerivedCaches();
+  }
+
   public setDisplayTarget(displayTarget: HistoryDisplayTarget): void {
     this.displayTarget = displayTarget;
     this.clearSessionDerivedCaches();
@@ -466,6 +474,8 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
   }
 
   private matchesSessionWithoutDate(session: SessionSummary): boolean {
+    if (this.hideCodexMetadataOnly && session.source === "codex" && session.codexMetadataOnly === true &&
+        isSourceInventoryComplete((this.startupIndex ?? this.historyService.getIndex()).sourceInventoryStates, "codex", this.getConfigSnapshot())) return false;
     return matchesHistoryCompression(session.fsPath, this.compressionFilter) && this.matchesArchiveVisibility(session) && this.matchesProject(session) && this.matchesSource(session) && this.matchesTags(session);
   }
 
@@ -1127,6 +1137,7 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
       this.sourceFilter !== "all" ||
       this.tagFilter.length > 0 ||
       this.compressionFilter !== "all" ||
+      this.hideCodexMetadataOnly ||
       this.codexAgentRuns.isPresentationEnabled();
     if ((preview && this.startupPresentation?.grouped) ?? this.projectGrouped) {
       return this.buildProjectChildren(element, shouldFilterSessions);

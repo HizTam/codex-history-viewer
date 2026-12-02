@@ -43,6 +43,7 @@ import {
   buildChatPatchEntryDetails,
   buildChatSessionModel,
   buildChatSessionModelWithActivityEvidence,
+  hasUnnamedToolDetail,
   type ChatPatchEntryDetailTarget,
 } from "./chatModelBuilder";
 import { createChatRenderFingerprint } from "./chatRenderFingerprint";
@@ -6519,6 +6520,8 @@ function toFullToolItem(item: ChatToolItem): ChatToolItem {
 function toSummaryToolItem(item: ChatToolItem): ChatToolItem {
   const hasHeavyDetails =
     item.detailsOmitted === true || hasNonEmptyString(item.argumentsText) || hasNonEmptyString(item.outputText);
+  const hasDisplayableDetails = item.hasDisplayableDetails === true ||
+    hasUnnamedToolDetail(item.name, item.argumentsText) || hasUnnamedToolDetail(item.name, item.outputText);
   return copyAntigravityTargetFingerprint(item, {
     type: "tool",
     messageIndex: item.messageIndex,
@@ -6532,6 +6535,7 @@ function toSummaryToolItem(item: ChatToolItem): ChatToolItem {
     execution: item.execution ? { ...item.execution } : undefined,
     presentation: item.presentation ? { ...item.presentation } : undefined,
     ...(hasHeavyDetails ? { detailsOmitted: true } : {}),
+    ...(hasDisplayableDetails ? { hasDisplayableDetails: true } : {}),
   });
 }
 
