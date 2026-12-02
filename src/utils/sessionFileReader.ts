@@ -111,6 +111,29 @@ export function createSessionReadStream(fsPath: string, options: SessionFileRead
   return Readable.from(readCompressedBytes(fsPath, options), { objectMode: false }).setEncoding("utf8");
 }
 
+export async function hasValidSessionUtf8(
+  fsPath: string,
+  { token, cancellationErrorFactory }: Pick<SessionFileReadOptions, "token" | "cancellationErrorFactory"> = {},
+): Promise<boolean> {
+  const options = { token, cancellationErrorFactory };
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  try {
+    throwIfReadCancelled(options);
+    const input = isCompressedSessionFile(fsPath) ? readCompressedBytes(fsPath, options) : fs.createReadStream(fsPath);
+    for await (const chunk of input) {
+      throwIfReadCancelled(options);
+      decoder.decode(chunk as Buffer, { stream: true });
+    }
+    throwIfReadCancelled(options);
+    decoder.decode();
+    return true;
+  } catch {
+    // A failed verification leaves the previously read history visible.
+    throwIfReadCancelled(options);
+    return false;
+  }
+}
+
 // JSONL uses physical LF/CRLF boundaries; Unicode separators inside JSON strings are data.
 export async function* readJsonlLines(input: Readable, options: SessionFileReadOptions = {}): AsyncGenerator<string> {
   const fragments: string[] = [];

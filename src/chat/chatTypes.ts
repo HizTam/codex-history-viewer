@@ -279,6 +279,7 @@ export interface ChatMessageItem {
   // Verified native terminal input remains a user message.
   isTerminalInput?: true;
   isClaudeCompactSummary?: true;
+  isCodexEnvironmentContext?: true;
   questionReplies?: readonly ChatQuestionReply[];
   attachments?: ChatAttachment[];
   memoryCitation?: ChatMemoryCitation;
@@ -398,6 +399,7 @@ export interface ChatToolItem {
   attachments?: ChatAttachment[];
   sentFiles?: ChatSentFilesPresentation;
   detailsOmitted?: boolean;
+  hasDisplayableDetails?: true; // Nonblank omitted content for an unnamed tool.
   execution?: ChatToolExecution;
   presentation?: ChatToolPresentation;
   bookmarkKey?: string;

@@ -85,6 +85,7 @@ export interface PreviewMessage {
 }
 
 export interface SessionSummary {
+  codexMetadataOnly?: true;
   codexRollbackRevision?: number;
   fsPath: string;
   fileSizeBytes?: number;

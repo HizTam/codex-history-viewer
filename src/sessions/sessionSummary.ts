@@ -1,9 +1,10 @@
 import { readClaudeAgentMetadata, claudeAgentIdentity, parseClaudeAgentPath } from "../agents/claudeAgentMetadata";
 import { isClaudeVoiceCallRecord } from "../chat/claudeVoiceCall";
 import { resolveClaudeAgentHistory } from "./claudeAgentHistory";
-import { createSessionReadStream, readJsonlLines } from "../utils/sessionFileReader";
+import { createSessionReadStream, hasValidSessionUtf8, readJsonlLines } from "../utils/sessionFileReader";
 import { CodexAnswerVisibility } from "./codexAnswerVisibility";
 import * as path from "node:path";
+import * as vscode from "vscode";
 import { extractClaudeTerminalOutput } from "../chat/claudeTerminalOutput";
 import { formatTimeHmInTimeZone, toYmdInTimeZone, ymdToString } from "../utils/dateUtils";
 import { normalizeCacheKey, statSafe } from "../utils/fsUtils";
@@ -357,6 +358,7 @@ async function appendPreviewMessage(
 }
 
 interface PhysicalSessionSummaryScan {
+  readonly codexMetadataOnly: boolean;
   readonly rollbackProjection: CodexRollbackProjection;
   readonly codexProtectedAnswers: boolean;
   readonly meta: SessionMetaInfo | null;
@@ -364,6 +366,46 @@ interface PhysicalSessionSummaryScan {
   readonly claudeLastActivityTimestampIso?: string;
   readonly claudeNativeTitle?: string;
   readonly previewMessages: PreviewMessage[];
+}
+
+function isCodexSessionUuid(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
+}
+
+export function hasValidCodexMetadataOnlyFields(meta: Record<string, unknown>): boolean {
+  return isCodexSessionUuid(meta.id) &&
+    (meta.timestampIso === undefined || parseTimestampIso(meta.timestampIso) !== undefined) &&
+    ["cwd", "originator", "cliVersion"].every(key => meta[key] === undefined || typeof meta[key] === "string") &&
+    (meta.modelProvider == null || typeof meta.modelProvider === "string") &&
+    (meta.source == null || (typeof meta.source === "string" && meta.source.trim().toLowerCase() !== "subagent"));
+}
+
+function hasValidCodexSessionGit(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  const git = value as Record<string, unknown>;
+  return ["branch", "commit_hash", "commitHash", "commit", "repository_url"]
+    .every(key => git[key] == null || typeof git[key] === "string") &&
+    ["dirty", "is_dirty", "has_uncommitted_changes"].every(key => git[key] == null || typeof git[key] === "boolean");
+}
+
+function isStandaloneCodexSessionMeta(value: unknown): boolean {
+  if (!value || typeof value !== "object" || !("type" in value) || value.type !== "session_meta" ||
+      !("payload" in value) || !value.payload || typeof value.payload !== "object" || Array.isArray(value.payload)) return false;
+  const payload = value.payload as Record<string, unknown>;
+  if ("timestamp" in value && !parseTimestampIso(value.timestamp)) return false;
+  return hasValidCodexMetadataOnlyFields({
+    id: payload.id,
+    timestampIso: payload.timestamp,
+    cwd: payload.cwd,
+    originator: payload.originator,
+    cliVersion: payload.cli_version,
+    modelProvider: payload.model_provider,
+    source: payload.source,
+  }) && hasValidCodexSessionGit(payload.git) &&
+    payload.history_base == null && payload.forked_from_id == null && payload.parent_thread_id == null &&
+    (payload.history_mode == null ? !("ordinal" in value) || value.ordinal === 0 :
+      payload.history_mode === "paginated" && "ordinal" in value && value.ordinal === 0);
 }
 
 async function scanPhysicalSessionSummary(
@@ -400,6 +442,9 @@ async function scanPhysicalSessionSummary(
   const lines = readJsonlLines(stream, { token, cancellationErrorFactory });
   const answerVisibility = new CodexAnswerVisibility();
   let codexProtectedAnswers = false;
+  let metadataOnlyCandidate = true;
+  let metadataRecordSeen = false;
+  let metadataOnlyNeedsUtf8Verification = false;
   try {
     for await (const line of lines) {
       throwIfSummaryScanCancelled(token, cancellationErrorFactory);
@@ -415,6 +460,7 @@ async function scanPhysicalSessionSummary(
         obj = JSON.parse(line);
         performanceProbe?.add("parseSuccessCount");
       } catch {
+        if (metadataOnlyCandidate && line.trim()) metadataOnlyCandidate = false;
         performanceProbe?.add("malformedLineCount");
         if (!metaScanComplete) {
           metaScannedLineCount += 1;
@@ -423,6 +469,11 @@ async function scanPhysicalSessionSummary(
         continue;
       }
 
+      if (metadataOnlyCandidate) {
+        metadataOnlyCandidate = !metadataRecordSeen && isStandaloneCodexSessionMeta(obj);
+        metadataRecordSeen = true;
+        if (metadataOnlyCandidate) metadataOnlyNeedsUtf8Verification = line.includes("\uFFFD");
+      }
       if (agentProjection && !agentProjection.ownLines.has(physicalLineIndex)) continue;
 
       if (!metaScanComplete) {
@@ -474,8 +525,16 @@ async function scanPhysicalSessionSummary(
     stream.destroy();
   }
 
+  let codexMetadataOnly = metadataOnlyCandidate && metadataRecordSeen;
+  if (codexMetadataOnly && metadataOnlyNeedsUtf8Verification) {
+    // The normal decoder also produces U+FFFD for invalid bytes. Recheck only ambiguous candidates.
+    performanceProbe?.add("segmentCount");
+    performanceProbe?.add("streamOpenCount");
+    codexMetadataOnly = await hasValidSessionUtf8(fsPath, { token, cancellationErrorFactory });
+  }
   const claudeNativeTitle = claudeCustomTitle ?? claudeAiTitle ?? claudeRenameTitle ?? claudeSummaryTitle;
   return {
+    codexMetadataOnly,
     rollbackProjection: rollbackTracker.finalize(),
     codexProtectedAnswers: codexProtectedAnswers || answerVisibility.hadUnresolvedPrefix(),
     meta: codexMeta ?? (hasClaudeSessionMeta(claudeMeta) ? claudeMeta : null),
@@ -593,12 +652,23 @@ export async function buildSessionSummary(params: {
   );
   const readMeta = scan.meta ?? {};
   const source = detectSessionSource(readMeta, fsPath);
+  let codexMetadataOnly = false;
   if (source === "codex") {
     params.performanceProbe?.add("statCount");
     const after = await statSafe(fsPath);
     throwIfSummaryScanCancelled(params.token, params.cancellationErrorFactory);
-    if (after && after.size === stat.size && after.mtimeMs === stat.mtimeMs) {
-      cachePhysicalCodexRollbackProjection(fsPath, stat, scan.rollbackProjection);
+    const sameNativeStamp = after?.size === stat.size && after.mtimeMs === stat.mtimeMs;
+    if (sameNativeStamp) cachePhysicalCodexRollbackProjection(fsPath, stat, scan.rollbackProjection);
+    if (scan.codexMetadataOnly) {
+      if (params.fileStat) {
+        // Verify precomputed workspace stamps with the same provider that produced them.
+        params.performanceProbe?.add("statCount");
+        const verified = await vscode.workspace.fs.stat(vscode.Uri.file(fsPath));
+        throwIfSummaryScanCancelled(params.token, params.cancellationErrorFactory);
+        codexMetadataOnly = verified.size === stat.size && verified.mtime === stat.mtimeMs;
+      } else {
+        codexMetadataOnly = sameNativeStamp;
+      }
     }
   }
   const storage: SessionStorageLocation =
@@ -661,6 +731,7 @@ export async function buildSessionSummary(params: {
 
   return {
     fsPath,
+    ...(codexMetadataOnly ? { codexMetadataOnly: true as const } : {}),
     ...(source === "codex" && scan.rollbackProjection.revision !== undefined
       ? { codexRollbackRevision: scan.rollbackProjection.revision } : {}),
     cacheKey,

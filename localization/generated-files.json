@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "files": {
-    "l10n/bundle.l10n.ja.json": "62d526576a0d28cc83e2a5a6276ec72632c948807d9b66d31404ac4878a81534",
-    "package.nls.ja.json": "15f5b652d46917afa8265470efef06e28256a628faf4c22ad15ab0c3aae9cd28",
-    "l10n/bundle.l10n.json": "e561530c8c96c0bc125418c7e2fc8fde2be4b03fad1918a61d310337948e6139",
-    "package.nls.en.json": "ec1d77377dad14055e5fa50e6406b7486c81ff2c8d9fa25e57fc2eda4ebbe53d",
-    "package.nls.json": "ec1d77377dad14055e5fa50e6406b7486c81ff2c8d9fa25e57fc2eda4ebbe53d",
-    "src/generated/localeCatalog.ts": "da5697a12a005107cece0f2258a5732a8efa710bd6ed6c041b5e621a71c4d998",
-    "src/generated/defaultRuntimeMessages.ts": "01177875bc7707a11acec534935ad434d10c2e3ad1646a82e022447189ea30bb",
-    "src/generated/uiCommandAliases.ts": "5abfb7b2fb587fea32a48eb624841ad5482bcb86e9d180df83965ee988a6ee50",
-    "src/generated/webviewI18n.ts": "a08c7c8c31fc8d2ded402959582ad66103193c969be5eceabb105ad4042c9100",
-    "media/generated/localization.js": "0ae0c78002d208d98c2899e5e4eba5f2d89872d5ee3d6ae41294d25fc4506f59"
+    "l10n/bundle.l10n.ja.json": "aa03291a13c059ae80b4f2f4ee5d63f4ab9c8db2f2a49991601ca153e0e0fd1a",
+    "package.nls.ja.json": "5eaa9e42f8921663ffb2551ba725dfca6e55df33f6f0bf5c9815cf12743ca881",
+    "l10n/bundle.l10n.json": "052871c9d736e674ae4556294d2dfef6df3276caa4608a4cd5bd875ae2cbc17e",
+    "package.nls.en.json": "570f3f7f7fa3338ea05f37201c6f51e2101db74c76e47ed9a59ff5fc57830bf9",
+    "package.nls.json": "570f3f7f7fa3338ea05f37201c6f51e2101db74c76e47ed9a59ff5fc57830bf9",
+    "src/generated/localeCatalog.ts": "f078f1156f1b67f25a140502d96c95d460da23fb1b481baf3cc0f5d7baabac8d",
+    "src/generated/defaultRuntimeMessages.ts": "af89e29fe85daa38b36df78a01420c107e04536114f2c7537eec75e7d72e86e8",
+    "src/generated/uiCommandAliases.ts": "6a5773e47519477a533793f2e68f9aa44f43d55b567e8656db486f66de341409",
+    "src/generated/webviewI18n.ts": "8f27e350e0b46c205e163986e43e1afb5524be0c2a47019ef4220177b9405932",
+    "media/generated/localization.js": "74a2db778b9bbd65887f6987c2e290110856d9602c41fdc59d25d2d8a3436d38"
   },
-  "packageHash": "9468c509521976441d803a8c4eb2fb5ec9d882a3b4076f5203cb9ec395921e89"
+  "packageHash": "2c2f76801a39422e0b74629b0ae74fa4e66ba2f065979470e46ac30cdbe8451a"
 }

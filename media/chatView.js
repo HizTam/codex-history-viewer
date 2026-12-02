@@ -845,7 +845,8 @@
     });
   }
 
-  btnToggleDetails.addEventListener("click", () => {
+  btnToggleDetails.addEventListener("click", toggleDetails);
+  function toggleDetails() {
     const nextShowDetails = !showDetails;
     const anchor = captureTimelineScrollAnchor();
     const expectsSessionData = nextShowDetails ? !detailsLoaded : true;
@@ -867,7 +868,7 @@
     else requestReload({ includeDetails: false, preserveUiState: true, restoreByCard: true });
     render();
     restorePendingDetailScrollAnchorAfterRender({ clear: !expectsSessionData });
-  });
+  }
   if (btnPathMode instanceof HTMLElement) {
     btnPathMode.addEventListener("click", () => {
       if (!pathModeEnabled) return;
@@ -9921,6 +9922,9 @@
     } else {
       resetRunningTurnIndicators({ keepFallback: false });
     }
+    if (timelineEl.childElementCount === 0 && Array.isArray(model.items)) {
+      appendEmptyTimelineCard(showDetails ? null : getDetailsOnlyTimelineNotice(items));
+    }
     refreshStickyUserRows();
     schedulePatchLayoutSync();
     updateTimeGuide({ afterPaint: true, rebuildItems: true });
@@ -11915,6 +11919,97 @@
     const max = Math.max(1, Math.floor(Number(limit) || 1));
     if (text.length <= max) return text;
     return `${text.slice(0, Math.max(0, max - 3))}...`;
+  }
+
+  function appendEmptyTimelineCard(notice) {
+    const card = el("div", { className: "timelineEmptyCard" });
+    card.dataset.pageSearchIgnore = "true";
+    const message = el("div", { className: "timelineEmptyCardMessage" });
+    message.setAttribute("role", "status");
+    const messageKey = notice?.headingKey ?? "timelineNoInfo";
+    message.appendChild(el(notice ? "h2" : "p", {
+      textContent: getSafeUiText(i18n[messageKey], localization.defaults[messageKey]),
+    }));
+    if (notice?.describeEnvironment) {
+      message.appendChild(el("p", {
+        textContent: getSafeUiText(i18n.timelineEnvironmentHint, localization.defaults.timelineEnvironmentHint),
+      }));
+    }
+    card.appendChild(message);
+    if (notice) {
+      const button = el("button", {
+        className: "timelineEmptyCardButton",
+        type: "button",
+        textContent: getSafeUiText(i18n.detailsOff, localization.defaults.detailsOff),
+      });
+      button.addEventListener("click", () => {
+        // Keep keyboard focus on the details control when this card disappears.
+        btnToggleDetails.focus({ preventScroll: true });
+        toggleDetails();
+      });
+      card.appendChild(button);
+    }
+    timelineEl.appendChild(card);
+  }
+
+  function getDetailsOnlyTimelineNotice(items) {
+    let headingKey;
+    let describeEnvironment = false;
+    for (const item of items) {
+      const nextHeadingKey = getDetailsOnlyTimelineHeading(item);
+      if (!nextHeadingKey) continue;
+      if (nextHeadingKey === "timelineDetailsHeading" || (headingKey && headingKey !== nextHeadingKey)) {
+        return { headingKey: "timelineDetailsHeading" };
+      }
+      headingKey = nextHeadingKey;
+      if (!describeEnvironment && item.type === "message" && item.isCodexEnvironmentContext === true && typeof item.text === "string") {
+        const cwd = /<cwd>([^<]*)<\/cwd>/iu.exec(item.text)?.[1].trim();
+        const shell = /<shell>([^<]*)<\/shell>/iu.exec(item.text)?.[1].trim();
+        describeEnvironment = !!cwd && !!shell;
+      }
+    }
+    return headingKey ? { headingKey, describeEnvironment } : null;
+  }
+
+  function getDetailsOnlyTimelineHeading(item) {
+    // Inspect the summary model without rendering details or requesting their deferred payloads.
+    switch (item?.type) {
+      case "message": {
+        if (canRenderMessage(item)) return null;
+        const hasDetails = (
+          item.codexAnswerRestricted === true ||
+          (typeof item.text === "string" && item.text.trim().length > 0) ||
+          getMessageAttachments(item).length > 0 ||
+          (item.role === "user" && getCodexQuestionReplies(item).length > 0)
+        );
+        if (!hasDetails) return null;
+        return item.isCodexEnvironmentContext === true ? "timelineEnvironmentHeading" : "timelineDetailsHeading";
+      }
+      case "tool":
+        return !shouldRenderToolCard(item) && (item.hasDisplayableDetails === true ||
+          [item.name, item.argumentsText, item.outputText].some(value => typeof value === "string" && value.trim().length > 0))
+          ? "timelineToolHeading" : null;
+      case "usage": {
+        const { usage, totalUsage, rateLimits } = item;
+        if (usage && typeof usage === "object" && !Array.isArray(usage) && Object.values(usage).some(Number.isFinite)) return "timelineUsageHeading";
+        // Per-message usage can be unavailable while the cumulative usage or rate limit is still recorded.
+        const hasDetails = [item.modelContextWindow, totalUsage?.inputTokens, totalUsage?.outputTokens, totalUsage?.totalTokens].some(Number.isFinite) ||
+          [item.model, item.serviceTier, item.speed, item.stopReason, rateLimits?.planType, rateLimits?.reachedType].some(normalizeUsageText) ||
+          !!(formatRateLimit(rateLimits?.primary, "hours") || formatRateLimit(rateLimits?.secondary, "days"));
+        return hasDetails ? "timelineUsageHeading" : null;
+      }
+      case "environment":
+        return typeof item.gitDirty === "boolean" || [item.cwd, item.gitBranch, item.gitCommit].some(normalizeUsageText)
+          ? "timelineEnvironmentHeading" : null;
+      case "note": {
+        if (item.alwaysVisible === true) return null;
+        const content = getNoteContent(item);
+        const hasDetails = content && [content.title, content.text].some(value => typeof value === "string" && value.trim().length > 0);
+        return hasDetails ? "timelineDetailsHeading" : null;
+      }
+      default:
+        return null;
+    }
   }
 
   function renderItem(item, itemIndex) {
@@ -16475,7 +16570,7 @@
     return placeholder;
   }
 
-  function renderNote(item, cardKey) {
+  function getNoteContent(item) {
     const historyIncomplete = item && item.noticeKind === "historyIncomplete";
     const antigravityPartial = item && item.noticeKind === "antigravityPartial";
     let noteTitle = historyIncomplete ? getSafeUiText(i18n.historyIncompleteTitle, localization.defaults.historyIncompleteTitle)
@@ -16496,6 +16591,14 @@
         : notice.reason === "lastResort" ? "claudeModelFallbackLastResort" : "claudeModelFallbackOther";
       noteText = formatTemplate(getSafeUiText(i18n[key], localization.defaults[key]), notice.originalModel, notice.fallbackModel);
     }
+    return { title: noteTitle, text: noteText, pluginNote };
+  }
+
+  function renderNote(item, cardKey) {
+    const content = getNoteContent(item);
+    if (!content) return null;
+    const { title: noteTitle, text: noteText, pluginNote } = content;
+    const notice = item?.claudeNotice;
     const row = el("div", { className: "row tool" });
     const bubble = el("div", { className: "bubble tool" });
     if (pluginNote) bubble.dataset.progressId = notice.id;

@@ -42,6 +42,7 @@ export interface HistoryFilterStateV3 {
   tags: string[];
   displayTarget: HistoryDisplayTarget;
   compression?: HistoryCompressionFilter;
+  hideCodexMetadataOnly?: boolean;
 }
 
 export function parseHistoryFilterStateV2(value: unknown): HistoryFilterStateV2 | null {
@@ -89,6 +90,7 @@ export function parseHistoryFilterStateV3(value: unknown): HistoryFilterStateV3 
   if (raw.source !== "all" && raw.source !== "codex" && raw.source !== "claude" && raw.source !== "antigravity") return null;
   if (!isHistoryDisplayTarget(raw.displayTarget)) return null;
   if (raw.compression !== undefined && !isHistoryCompressionFilter(raw.compression)) return null;
+  if (raw.hideCodexMetadataOnly !== undefined && typeof raw.hideCodexMetadataOnly !== "boolean") return null;
   return {
     version: 3,
     date,
@@ -97,6 +99,7 @@ export function parseHistoryFilterStateV3(value: unknown): HistoryFilterStateV3 
     tags,
     displayTarget: raw.displayTarget,
     ...(raw.compression && raw.compression !== "all" ? { compression: raw.compression } : {}),
+    ...(raw.hideCodexMetadataOnly === true ? { hideCodexMetadataOnly: true } : {}),
   };
 }
 
@@ -109,6 +112,7 @@ export function createHistoryFilterStateV3(input: Omit<HistoryFilterStateV3, "ve
     tags: input.tags.slice(0, 12),
     displayTarget: input.displayTarget,
     ...(input.compression && input.compression !== "all" ? { compression: input.compression } : {}),
+    ...(input.hideCodexMetadataOnly === true ? { hideCodexMetadataOnly: true } : {}),
   };
 }
 

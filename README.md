@@ -2,7 +2,7 @@
 
 Browse, search, and organize past Codex CLI, Claude Code, and Antigravity sessions. Resume sessions through supported editor extensions or prepared CLI commands.
 
-Version **3.0.1** (2026-12-01).
+Version **3.0.2** (2026-12-02).
 
 ![Codex History Viewer screenshot](media/screenshot.png)
 
@@ -69,6 +69,8 @@ History, Pinned, and History Insights can target **Active Only**, **Active + Arc
 
 History also has a **Compression** filter with **Compressed + Uncompressed**, **Compressed Only**, and **Uncompressed Only** choices. It is available in the pane's **...** menu and **Filter History...**. Search and History Insights follow this History condition; Pinned keeps its independent filters. **Compressed Only** requires compressed Codex histories to be enabled.
 
+With Codex enabled in the extension's source settings, use **History > ... > Codex > Hide Metadata-only Sessions** to hide Codex sessions that contain only metadata. The option is also available in **Filter History...** when the current source filter includes Codex. It is off by default, applies across the projects you browse within the current VS Code workspace, and is restored when you reopen that workspace. If a message is added to a filtered session, it can appear again after History refreshes.
+
 The Command Palette groups History and Pinned view options into **Filter...**, **Change Sort Order...**, and **Change Presentation...** commands for each view. Individual options remain available in the pane menus, and existing command IDs remain usable in custom keybindings.
 
 Pinned has independent project, source, visibility, date, tag, and sort settings, so saved sessions can stay focused on a different set of histories from History and Search. Both views support sorting by dates, names, and session file size.
@@ -78,6 +80,8 @@ Use **Show timestamp** and **Show project/path** under **History List > Session 
 ## Session Viewer
 
 The Session Viewer renders local session files as readable timelines. It supports Markdown, Mermaid diagrams, syntax-highlighted fenced code blocks, KaTeX-compatible math, assistant usage metadata, environment snapshots, tool execution metadata, and grouped file-change cards from patch activity. GFM task-list markers render as read-only checkboxes without modifying the stored session content.
+
+If the timeline is empty, a card near the top identifies any available details, such as the execution environment, tool execution records, or usage. Select **Show details** on the card to view them. If the session has no conversation or details to display, the card says so.
 
 Use **Open Session as Markdown** for a transcript document.
 
@@ -330,7 +334,7 @@ For official desktop VS Code, **1.123.0 or later** is the compatibility guidelin
 
 Under **Open Settings > History List**, use **History startup display** or **Pinned startup display** to configure each view independently. These are User settings shared across workspaces.
 
-**Restore previous state** (`restore`, the default) restores the state saved for the current workspace and uses configured defaults only for items without a saved value. **Start from configured defaults** (`defaults`) reapplies that view's defaults on every startup, replacing its project filters with the configured scope. Date, source, tag, and other non-project filters, plus the sort order, are preserved.
+**Restore previous state** (`restore`, the default) restores the state saved for the current workspace and uses configured defaults only for items without a saved value. **Start from configured defaults** (`defaults`) reapplies that view's defaults on every startup, replacing its project filters with the configured scope. Non-project filters, including History's metadata-only Codex filter, and the sort order are preserved.
 
 All keys below use the `codexHistoryViewer.` prefix:
 
@@ -374,14 +378,12 @@ See the [Command Reference](docs/commands.md) for view buttons, context menus, a
 - If the official Codex extension stops reopening a session, try `Developer: Reload Webviews`, then `Developer: Restart Extension Host`, then `Developer: Reload Window`.
 - **Move to Archive** and **Move to Codex History** use the official Codex provider when available. Moving archived sessions back to normal history can fall back to a filesystem move if needed.
 
-## What's New in 3.0.1
+## What's New in 3.0.2
 
-- Added labels for Claude Code compaction summaries.
-- Added display and search support for saved Claude Code named plugin notes.
-- Added automatic model switch notices for Claude Code.
-- Fixed message navigation in Markdown transcripts with mixed line endings.
-- Fixed Claude Code turn grouping when a saved notification appears inside a split response.
-- Updated the bundled Zstandard decoder to address CVE-2026-124851.
+- Added an optional filter to hide metadata-only Codex sessions from History.
+- Added a Session Viewer card that points to available details or explains why the timeline is empty.
+
+The first History load after updating may take longer while the history cache is rebuilt.
 
 ## Changelog
 

@@ -673,6 +673,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   );
   let historyTagFilter: string[] = sanitizeTagFilter(context.workspaceState.get(HISTORY_TAG_FILTER_KEY));
   let historyCompressionFilter: HistoryCompressionFilter = "all";
+  let hideCodexMetadataOnly = false;
   let pinnedFilter: DateScope = sanitizeDateScope(context.workspaceState.get(PINNED_FILTER_KEY));
   const pinnedSourceFilterRaw = context.workspaceState.get(PINNED_SOURCE_FILTER_KEY);
   let pinnedSourceFilter: SessionSourceFilter = resolveConstrainedHistorySourceFilter(
@@ -786,6 +787,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       historySourceFilter = resolveConstrainedHistorySourceFilter(parsed.source, config);
       historyTagFilter = parsed.tags;
       historyCompressionFilter = parsed.compression ?? "all";
+      hideCodexMetadataOnly = parsed.hideCodexMetadataOnly === true;
       historyDisplayTarget = isHistoryDisplayTarget(displayTargetPreferenceRaw)
         ? displayTargetPreferenceRaw
         : parsed.displayTarget;
@@ -810,6 +812,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           source: historySourceFilter,
           tags: historyTagFilter,
           compression: historyCompressionFilter,
+          hideCodexMetadataOnly,
           displayTarget: effectiveDisplayTarget,
         });
       }
@@ -872,6 +875,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     sessionIconResolver,
     historyProjectSelection,
   );
+  historyProvider.setHideCodexMetadataOnly(hideCodexMetadataOnly);
   const searchProvider = new SearchTreeDataProvider(
     pinStore,
     annotationStore,
@@ -1050,6 +1054,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   const syncArchiveLocationFilterToProviders = (): void => {
     historyProvider.setDisplayTarget(resolveEffectiveHistoryDisplayTargetValue());
     historyProvider.setCompressionFilter(historyCompressionFilter);
+    historyProvider.setHideCodexMetadataOnly(hideCodexMetadataOnly);
     pinnedProvider.setDisplayTarget(resolveEffectivePinnedDisplayTargetValue());
   };
 
@@ -1197,7 +1202,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     return parts.join(" / ");
   };
 
-  const buildHistoryFilterSummary = (): string => {
+  const buildHistoryFilterSummary = (includeMetadataOnlyFilter: boolean): string => {
     const parts: string[] = [];
     const dateValue = getDateScopeValue(historyFilter);
     if (dateValue) parts.push(dateValue);
@@ -1216,6 +1221,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     if (displayTargetSummary) parts.push(displayTargetSummary);
     if (historyTagFilter.length > 0) parts.push(t("tree.filter.tags", historyTagFilter.map((tag) => `#${tag}`).join(", ")));
     if (historyCompressionFilter !== "all") parts.push(t(`history.filter.compression.${historyCompressionFilter}`));
+    if (includeMetadataOnlyFilter && hideCodexMetadataOnly) parts.push(t("history.filter.metadataOnly"));
     return parts.join(" / ");
   };
 
@@ -1315,7 +1321,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       searchHitCount: searchProvider.root ? searchProvider.visibleTotalHits : 0,
       currentSearchRoles: resolveStatusCurrentSearchRoles(),
       currentHistoryTagFilter: historyTagFilter,
-      filterSummary: buildHistoryFilterSummary(),
+      filterSummary: buildHistoryFilterSummary(true),
       currentProjectCwd: resolveStatusCurrentProjectCwd(),
       currentProjectLabel: getProjectDisplayName(resolveStatusCurrentProjectCwd(), 64),
       codexSessionsRoot: cfg.sessionsRoot,
@@ -1640,7 +1646,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
   const updateHistoryViewDescription = (): void => {
     const viewStateSummary = buildHistoryViewStateSummary();
-    const filterSummary = buildHistoryFilterSummary();
+    const filterSummary = buildHistoryFilterSummary(true);
     historyView.description = [
       viewStateSummary,
       filterSummary ? t("history.filter.active", filterSummary) : "",
@@ -1650,6 +1656,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historyViewMode", historyViewMode);
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historySortOrder", historySortOrder);
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historyCompressionFilter", historyCompressionFilter);
+    void vscode.commands.executeCommand("setContext", "codexHistoryViewer.hideCodexMetadataOnly", hideCodexMetadataOnly);
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.codexCompressedSessionsEnabled", getConfig().enableCodexCompressedSessions === true);
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historyProjectDisplay", historyProjectDisplay);
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historyProjectScope", historyProjectScope);
@@ -1730,7 +1737,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   const buildSearchFilterSummary = (): string => {
     const parts: string[] = [];
     if (historyProjectScope === "currentGroup") parts.push(t("history.project.scope.summary.currentGroup"));
-    const filterSummary = buildHistoryFilterSummary();
+    const filterSummary = buildHistoryFilterSummary(false);
     if (filterSummary) parts.push(t("history.filter.active", filterSummary));
     return parts.join("  ");
   };
@@ -2059,6 +2066,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
                   source: historySourceFilter,
                   tags: historyTagFilter,
                   compression: historyCompressionFilter,
+                  hideCodexMetadataOnly,
                   displayTarget: resolveEffectiveHistoryDisplayTargetValue(),
                 }),
               }]
@@ -2151,6 +2159,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           archiveLocation?: ArchiveLocationFilter;
           displayTarget?: HistoryDisplayTarget;
           compression?: HistoryCompressionFilter;
+          hideCodexMetadataOnly?: boolean;
         }
       | (() => {
           date: DateScope;
@@ -2160,6 +2169,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           archiveLocation?: ArchiveLocationFilter;
           displayTarget?: HistoryDisplayTarget;
           compression?: HistoryCompressionFilter;
+          hideCodexMetadataOnly?: boolean;
         }),
     opts: { persist: boolean; rerunSearch?: boolean; projectScopePolicy: HistoryProjectScopePolicy },
   ): Promise<boolean> => {
@@ -2180,6 +2190,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       const nextSource = constrainHistorySourceFilter(requested.source);
       const nextTags = sanitizeTagFilter(requested.tags);
       const nextCompression = requested.compression ?? historyCompressionFilter;
+      const nextHideCodexMetadataOnly = requested.hideCodexMetadataOnly ?? hideCodexMetadataOnly;
       const requestedDisplayTarget = requested.displayTarget ?? historyDisplayTargetFromArchiveLocation(
         sanitizeArchiveLocationFilter(requested.archiveLocation),
       );
@@ -2195,6 +2206,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         historySourceFilter !== nextSource ||
         !isSameTagFilter(historyTagFilter, nextTags) ||
         historyCompressionFilter !== nextCompression ||
+        hideCodexMetadataOnly !== nextHideCodexMetadataOnly ||
         resolveEffectiveHistoryDisplayTargetValue() !== nextDisplayTarget ||
         historyDisplayTarget !== requestedDisplayTarget;
       const persisted = createHistoryFilterStateV3({
@@ -2203,6 +2215,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         source: nextSource,
         tags: nextTags,
         compression: nextCompression,
+        hideCodexMetadataOnly: nextHideCodexMetadataOnly,
         displayTarget: nextDisplayTarget,
       });
       if (!changed) return false;
@@ -2219,6 +2232,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       historySourceFilter = nextSource;
       historyTagFilter = nextTags;
       historyCompressionFilter = nextCompression;
+      hideCodexMetadataOnly = nextHideCodexMetadataOnly;
       historyDisplayTarget = requestedDisplayTarget;
       archiveLocationFilter = archiveLocationFromHistoryDisplayTarget(historyDisplayTarget);
       if (opts.rerunSearch !== false) scheduleHistoryFilterSearchRerun(rerunAbortEpoch);
@@ -2229,6 +2243,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
   type HistoryFilterPatch = {
     compression?: HistoryCompressionFilter;
+    hideCodexMetadataOnly?: boolean;
     date?: DateScope;
     projects?: ProjectSelection;
     source?: SessionSourceFilter;
@@ -2237,6 +2252,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   };
   type CurrentHistoryFilterState = {
     compression: HistoryCompressionFilter;
+    hideCodexMetadataOnly: boolean;
     date: DateScope;
     projects: ProjectSelection;
     source: SessionSourceFilter;
@@ -2252,6 +2268,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     return applyHistoryFilterState(() => {
       const current = {
         compression: historyCompressionFilter,
+        hideCodexMetadataOnly,
         date: historyFilter,
         projects: historyProjectSelection,
         source: historySourceFilter,
@@ -2263,6 +2280,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       return {
         date: requested.date ?? current.date,
         compression: requested.compression ?? current.compression,
+        hideCodexMetadataOnly: requested.hideCodexMetadataOnly ?? current.hideCodexMetadataOnly,
         projects: projectScopePolicy === "explicitSelection"
           ? requested.projects ?? current.projects
           : current.projects,
@@ -3983,6 +4001,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           source: historySourceFilter,
           tags: historyTagFilter,
           compression: historyCompressionFilter,
+          hideCodexMetadataOnly,
           displayTarget: resolveEffectiveHistoryDisplayTargetValue(),
         });
         await commitHistoryFilterState(
@@ -5032,6 +5051,14 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       await applyHistoryCompressionFilter(compression);
     });
   }
+
+  const toggleHistoryMetadataOnlyFilter = async (): Promise<void> => {
+    await applyHistoryFilters(
+      current => ({ hideCodexMetadataOnly: !current.hideCodexMetadataOnly }),
+      { persist: true, rerunSearch: false },
+    );
+  };
+  registerViewOptionCommand("codexHistoryViewer.toggleHistoryMetadataOnlyFilter", toggleHistoryMetadataOnlyFilter);
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.refreshStatusPane", async () => {
@@ -7556,6 +7583,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       const idx = historyService.getIndex();
       const change = await promptHistoryFilter(idx, {
         compression: historyCompressionFilter,
+        hideCodexMetadataOnly: getConfig().enableCodexSource && isCodexSourceEnabled(historySourceFilter) ? hideCodexMetadataOnly : undefined,
         date: historyFilter,
         projectSelection: historyProjectSelection,
         source: historySourceFilter,
@@ -7569,6 +7597,10 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       if (!change) return;
       if (change.kind === "compression") {
         await applyHistoryCompressionFilter(change.compression);
+        return;
+      }
+      if (change.kind === "metadataOnly") {
+        await toggleHistoryMetadataOnlyFilter();
         return;
       }
       if (change.kind === "projectEdit") {
@@ -7612,6 +7644,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     vscode.commands.registerCommand("codexHistoryViewer.clearHistoryFilter", async () => {
       await applyHistoryFilterState({
         compression: "all",
+        hideCodexMetadataOnly: false,
         date: { kind: "all" },
         projects: { kind: "all" },
         source: "all",
@@ -8451,6 +8484,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
             source: historySourceFilter,
             tags: historyTagFilter,
             compression: historyCompressionFilter,
+            hideCodexMetadataOnly,
             displayTarget: resolveEffectiveHistoryDisplayTargetValue(),
           });
           const writes: { key: string; value: unknown }[] = [];
@@ -8865,6 +8899,7 @@ function isPathInsideRoot(fsPath: string, rootPath: string): boolean {
 
 type HistoryFilterChange =
   | { kind: "compression"; compression: HistoryCompressionFilter }
+  | { kind: "metadataOnly" }
   | { kind: "date"; date: DateScope }
   | { kind: "project"; projectCwd: string | null }
   | { kind: "projectEdit" }
@@ -8874,7 +8909,7 @@ type HistoryFilterChange =
   | { kind: "tags"; tags: string[] };
 
 type HistoryFilterPick = vscode.QuickPickItem & {
-  pickKind?: "date" | "project" | "projectEdit" | "source" | "archiveLocation" | "displayTarget" | "tags" | "compression";
+  pickKind?: HistoryFilterChange["kind"];
   compression?: HistoryCompressionFilter;
   date?: DateScope;
   projectCwd?: string | null;
@@ -8889,6 +8924,7 @@ async function promptHistoryFilter(
   current: {
     date: DateScope;
     compression?: HistoryCompressionFilter;
+    hideCodexMetadataOnly?: boolean;
     projectCwd?: string | null;
     projectSelection?: ProjectSelection;
     source: SessionSourceFilter;
@@ -9022,12 +9058,18 @@ async function promptHistoryFilter(
       description: compression === current.compression ? t("common.current") : undefined,
     })),
   ];
+  const metadataOnlyItems: HistoryFilterPick[] = current.hideCodexMetadataOnly === undefined ? [] : [{
+    label: t("history.filter.metadataOnly"),
+    description: t(current.hideCodexMetadataOnly ? "history.filter.metadataOnly.on" : "history.filter.metadataOnly.off"),
+    pickKind: "metadataOnly",
+  }];
 
   const baseItems: HistoryFilterPick[] = [
     ...dateItemsBase,
     ...projectItemsBase,
     ...sourceItemsBase,
     ...archiveLocationItemsBase,
+    ...metadataOnlyItems,
     ...compressionItems,
     ...tagItemsBase,
   ];
@@ -9066,6 +9108,7 @@ async function promptHistoryFilter(
         ...projectItemsBase,
         ...sourceItemsBase,
         ...archiveLocationItemsBase,
+        ...metadataOnlyItems,
         ...compressionItems,
         ...tagItemsBase,
       ];
@@ -9085,6 +9128,10 @@ async function promptHistoryFilter(
       const pickKind = typeof picked?.pickKind === "string" ? picked.pickKind : "";
       if (pickKind === "compression" && isHistoryCompressionFilter(picked?.compression)) {
         finish({ kind: "compression", compression: picked.compression });
+        return;
+      }
+      if (pickKind === "metadataOnly") {
+        finish({ kind: "metadataOnly" });
         return;
       }
       if (pickKind === "date" && picked?.date) {
