@@ -44,7 +44,7 @@ import {
 } from "../sessions/codexRolloutRevisions";
 import { buildAntigravitySessionSummary, buildAntigravityStartupSummary, antigravitySessionIdentity } from "../antigravity/antigravitySessionSummary";
 import { createSourceInventoryStates, sourceInventoryConfigKey, type SourceInventoryStates } from "../sessions/sourceInventory";
-import { ANTIGRAVITY_UUID } from "../antigravity/antigravityTypes";
+import { ANTIGRAVITY_ISSUES, ANTIGRAVITY_UUID, isAntigravityIssue } from "../antigravity/antigravityTypes";
 import { antigravityReader } from "../antigravity/antigravityReader";
 
 interface CacheEntryV1 {
@@ -2481,7 +2481,7 @@ function normalizeCachedSummary(value: unknown, storageKey: string): SessionSumm
       || value.fsPath !== path.join(storage.rootPath as string, "conversations", value.meta.id + ".db")
       || !isPlainRecord(value.meta.antigravity) || value.meta.antigravity.profile !== "sqliteStepsV1"
       || !["available", "metadataOnly", "unavailable"].includes(String(value.meta.antigravity.availability)) || !Array.isArray(value.meta.antigravity.issues)
-      || value.meta.antigravity.issues.length > 10 || !value.meta.antigravity.issues.every(issue => typeof issue === "string" && ["unknownStep", "invalidStep", "unknownPayload", "unmatchedTool", "duplicateTool", "truncated", "unsupportedAttachment", "unknownUsage", "jsonlFallback"].includes(issue))) return null;
+      || value.meta.antigravity.issues.length > ANTIGRAVITY_ISSUES.length || !value.meta.antigravity.issues.every(isAntigravityIssue)) return null;
   }
   if (
     !hasRequiredCachedSummaryStrings(value) ||

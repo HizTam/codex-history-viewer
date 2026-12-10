@@ -519,6 +519,7 @@
         "chat.turn.start",
         "chat.turn.running",
         "chat.turn.completed",
+        "chat.turn.failed",
         "chat.turn.interrupted",
         "chat.turn.rolledBack",
         "chat.turn.incomplete",

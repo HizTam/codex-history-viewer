@@ -1,6 +1,6 @@
 import { resolveClaudeAgentHistory } from "./claudeAgentHistory";
 import { CodexAnswerVisibility } from "./codexAnswerVisibility";
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { stat, type FileHandle } from "node:fs/promises";
 import * as path from "node:path";
 import type {
   CodexHistoryBaseMetadata,
@@ -11,7 +11,7 @@ import { normalizeCacheKey } from "../utils/fsUtils";
 import { stableTextSha256 } from "../utils/stableTextHash";
 import type { PerformanceProbe } from "../performance/performanceCounters";
 import { CodexRollbackTracker, type CodexRollbackProjection } from "./codexRollbackHistory";
-import { createSessionReadStream, isCompressedSessionFile, readCompressedBytes, readJsonlLines, resolveSessionFilePath } from "../utils/sessionFileReader";
+import { createSessionReadStream, isCompressedSessionFile, openSessionFileForRead, readCompressedBytes, readJsonlLines, resolveSessionFilePath } from "../utils/sessionFileReader";
 
 const MAX_HISTORY_ID_LENGTH = 256;
 const MAX_HISTORY_DEPTH = 32;
@@ -200,7 +200,7 @@ export async function resolveCodexLogicalHistoryPlan(
   if (options.verifyLeafHeader) {
     try {
       const fileStat = await statSessionFile(leafFsPath);
-      const handle = isCompressedSessionFile(leafFsPath) ? undefined : await open(leafFsPath, "r");
+      const handle = isCompressedSessionFile(leafFsPath) ? undefined : await openSessionFileForRead(leafFsPath);
       let record: unknown;
       try { record = handle ? await readFirstJsonRecord(handle, fileStat.size) : await readFirstCompressedRecord(leafFsPath); }
       finally { await handle?.close(); }
@@ -623,7 +623,7 @@ async function validateBoundary(
     throw new CodexHistoryResolutionError("invalidBoundary");
   }
 
-  const handle = await open(session.fsPath, "r");
+  const handle = await openSessionFileForRead(session.fsPath);
   try {
     const firstRecord = await readFirstJsonRecord(handle, fileSize);
     const declaredStartOrdinal = session.meta.codexHistoryBase?.firstOrdinal ?? 0;
@@ -698,7 +698,7 @@ async function validateDeclaredHistoryBase(
   fileSize: number,
   expected: CodexHistoryBaseMetadata,
 ): Promise<void> {
-  const handle = isCompressedSessionFile(fsPath) ? undefined : await open(fsPath, "r");
+  const handle = isCompressedSessionFile(fsPath) ? undefined : await openSessionFileForRead(fsPath);
   try {
     const record = handle ? await readFirstJsonRecord(handle, fileSize) : await readFirstCompressedRecord(fsPath);
     if (!isRecord(record) || record.type !== "session_meta" || !isRecord(record.payload)) {

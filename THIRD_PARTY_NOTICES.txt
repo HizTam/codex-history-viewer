@@ -1,5 +1,5 @@
 Codex History Viewer includes code from the third-party packages listed below.
-This inventory applies to Codex History Viewer 3.0.2. See SECURITY.md for the
+This inventory applies to Codex History Viewer 3.0.3. See SECURITY.md for the
 bundled Markdown, diagram-rendering, and decompression dependency versions.
 
 Package versions are intentionally omitted from this public notice. Resolved npm

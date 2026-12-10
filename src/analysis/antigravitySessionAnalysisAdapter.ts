@@ -21,13 +21,14 @@ export class AntigravitySessionAnalysisAdapter {
     check();
     const data = input.antigravityData ?? await antigravityReader.readSession(input.session.fsPath, input.token);
     check();
-    const { model, issues, usagePartial } = projectAntigravityChat(data, input.session.fsPath, input.session.storage.rootPath, { turnTimelineMode: "basic", images: { enabled: false, maxSizeMB: 1, thumbnailSize: "small" } });
+    const { model, issues, usagePartial, incompleteCompletedTurnCount } = projectAntigravityChat(data, input.session.fsPath, input.session.storage.rootPath, { turnTimelineMode: "basic", images: { enabled: false, maxSizeMB: 1, thumbnailSize: "small" } });
     const missingContent = issues.some(issue => ["unknownStep", "invalidStep", "truncated"].includes(issue))
       || data.steps.some(step => step.type === 14 && !step.input || step.type === 15 && !step.planner || step.type === 132 && !step.generic);
     const countsAvailability: AnalysisAvailability = missingContent ? "partial" : "available";
+    const missingAssistantMessage = data.steps.some(step => !step.planner?.text && step.issues.includes("incompletePlannerText"));
     const tools = model.items.filter(item => item.type === "tool"), calls = tools.filter(item => item.callId || item.argumentsText !== undefined);
     const usage = model.items.filter((item): item is ChatUsageItem => item.type === "usage");
-    const warnings = issues.map(issue => `antigravity:${issue}`), count = (value: number): AnalysisNumber => ({ value, availability: countsAvailability });
+    const warnings = issues.map(issue => `antigravity:${issue}`), count = (value: number, incomplete = false): AnalysisNumber => ({ value, availability: incomplete ? "partial" : countsAvailability });
     const toolCounts = new Map<string, number>();
     for (const tool of calls) {
       const name = boundedName(tool.name, 256); if (toolCounts.size < 2000 || toolCounts.has(name)) toolCounts.set(name, (toolCounts.get(name) ?? 0) + 1);
@@ -69,10 +70,10 @@ export class AntigravitySessionAnalysisAdapter {
       completeness: issues.length || warnings.length ? "partial" : "complete",
       messageStats: {
         userMessageCount: count(model.items.filter(item => item.type === "message" && item.role === "user").length),
-        assistantMessageCount: count(model.items.filter(item => item.type === "message" && item.role === "assistant").length),
+        assistantMessageCount: count(model.items.filter(item => item.type === "message" && item.role === "assistant").length, missingAssistantMessage),
         developerMessageCount: unavailable(), toolCallCount: { value: calls.length, availability: issues.some(issue => ["unmatchedTool", "duplicateTool"].includes(issue)) ? "partial" : countsAvailability },
         toolOutputCount: count(tools.filter(item => item.outputText !== undefined).length),
-        turnCount: count(model.turns?.length ?? 0), completedTurnCount: count(model.turns?.filter(turn => turn.status === "completed").length ?? 0),
+        turnCount: count(model.turns?.length ?? 0), completedTurnCount: count(model.turns?.filter(turn => turn.status === "completed").length ?? 0, incompleteCompletedTurnCount),
         interruptedTurnCount: count(model.turns?.filter(turn => turn.status === "interrupted").length ?? 0), rolledBackTurnCount: unavailable(),
         toolUsage: [...toolCounts].map(([name, callCount]) => ({ name, callCount })).sort((a, b) => b.callCount - a.callCount || a.name.localeCompare(b.name)),
       },

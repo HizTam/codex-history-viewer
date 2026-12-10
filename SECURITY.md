@@ -1,6 +1,6 @@
 # Security Policy
 
-Last updated: 2026-12-02
+Last updated: 2026-12-10
 
 ## Supported Versions
 
@@ -8,7 +8,8 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 
 | Version | Security status |
 | --- | --- |
-| 3.0.2 and later | Recommended. Includes the Zstandard fix for CVE-2026-124851, the renderer updates, and the [build-only `minimatch` fix](#development-dependency-advisories). |
+| 3.0.3 and later | Recommended. Includes the DOMPurify security update, the Zstandard fix for CVE-2026-124851, and the [build-only `minimatch` fix](#development-dependency-advisories). |
+| 3.0.2 | Includes the Zstandard and packaging fixes. Upgrade to 3.0.3 or later for the DOMPurify update. |
 | 3.0.1 | Includes the Zstandard fix for CVE-2026-124851 and the renderer updates. The 3.0.1 source uses `minimatch@10.2.6` for VSIX packaging. Use 3.0.2 or later for the packaging fix. |
 | 2.19.0 through 3.0.0 | Includes the previous Markdown, diagram-rendering, and development toolchain updates. Upgrade to 3.0.1 or later for the Zstandard fix. |
 | 2.15.0 through 2.18.x | Predates the Markdown reference-parsing and diagram dependency updates in 2.19.0; upgrade to 3.0.1 or later. Source builds also require a patched Node.js toolchain. |
@@ -20,9 +21,7 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 | 1.2.2 through 2.7.x | Does not include all current Markdown and KaTeX dependency security updates; upgrade to 3.0.1 or later. |
 | 1.2.1 and earlier | Do not install or redistribute historical VSIX files. |
 
-## Dependencies Bundled in 3.0.2
-
-Version 3.0.2 retains the dependencies bundled in 3.0.1, including the Zstandard 1.6.0 decoder. The Markdown renderer and the sanitizer and math renderer used by Mermaid were last updated in 2.19.0.
+## Dependencies Bundled in 3.0.3
 
 | Component | Bundled version | Use |
 | --- | --- | --- |
@@ -30,7 +29,7 @@ Version 3.0.2 retains the dependencies bundled in 3.0.1, including the Zstandard
 | KaTeX | 0.18.9 | Directly vendored math renderer, CSS, and fonts. |
 | Mermaid | 11.17.2 | Diagram rendering. |
 | KaTeX used by Mermaid | 0.18.9 | Diagram math, using the same version as the directly vendored renderer. |
-| DOMPurify | 3.4.17 | Included in the generated diagram-rendering bundle. |
+| DOMPurify | 3.5.1 | Included in the generated diagram-rendering bundle. |
 | js-yaml | 4.3.2 | Replaces Mermaid's embedded YAML parser at build time. |
 | Zstandard | 1.6.0 | Portable WebAssembly compression and decompression for Codex histories. |
 | wasi-libc | `2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13` | Runtime linked into the WebAssembly decoder by WASI SDK 34.0. |
@@ -41,7 +40,7 @@ Resolved npm dependencies are recorded in `package-lock.json`. Embedded componen
 
 ### Node.js security updates and the development toolchain
 
-Node.js used for development and builds is pinned to **24.22.3**, which includes the [November 2026 security fixes](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases). It also retains the [Brotli fix for CVE-2026-111497](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases#nodejs-brotli-decoder-out-of-bounds-write-permits-remote-code-execution-cve-2026-111497---high), first adopted in Codex History Viewer v2.19.0. Source builds must use the version specified in `.node-version`.
+Development and builds use **Node.js 24.24.0**, which includes the December 2026 security fixes. The pinned release also includes the Brotli fix for CVE-2026-111497, first adopted in Codex History Viewer v2.19.0. Use the version specified in `.node-version` for source builds. [December 2026 security release](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) · [Brotli advisory](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases#nodejs-brotli-decoder-out-of-bounds-write-permits-remote-code-execution-cve-2026-111497---high)
 
 This notice concerns the development/build runtime. Installed extensions run on the host runtime supplied by VS Code or the remote VS Code Server, whose security updates are provided independently. Compressed Codex histories (`.jsonl.zst`) are decoded using bundled Zstandard WebAssembly.
 
@@ -82,13 +81,15 @@ Codex History Viewer v2.10.0 introduced fenced Mermaid rendering in the Session 
 
 Version 2.19.0 updates the bundled sanitizer to [DOMPurify 3.4.17](https://github.com/cure53/DOMPurify/releases/tag/3.4.17), which fixes `GHSA-cg2g-xh64-v4q7`, `GHSA-mrv2-3pqr-j5jr`, and `GHSA-c6gr-qvv4-5v3f`. These concern template handling with shadow roots and DOM-returning modes, in-place sanitization, and XHTML parsing. The diagram renderer does not enable those modes, but the patched dependency is bundled as well as the existing rendering safeguards.
 
+Version 3.0.3 bundles DOMPurify 3.5.1, which includes both fixes for template protection when sanitized HTML is parsed again. [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) · [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+
 Mermaid source from session files is treated as untrusted input. Rendering uses fixed security settings with `htmlLabels: false` and removes frontmatter configuration overrides, initialization directives, and click directives before the source reaches Mermaid. These controls reduce exposure to unsafe diagram content but do not replace dependency updates.
 
 Generated SVG is parsed and validated before it is inserted into the Session Viewer. Executable or externally loaded content, event-handler attributes, unsafe URLs, and unsafe CSS are rejected. XML Base attributes are removed so that internal fragment references cannot be resolved as external resources. SVG export is independently validated again by the extension host, which rejects XML Base attributes and link elements without trusting the Session Viewer's sanitizer. PNG export is bounded by dimension and pixel-count limits, and files are written only to a location selected through the VS Code save dialog.
 
 Rendering and export also enforce limits on Mermaid source length, diagrams per message, graph edges, generated SVG structure, and exported image size. Inputs that exceed rendering limits fall back to source display or a bounded error state instead of bypassing these checks.
 
-The Mermaid 11.17.2 distribution includes modules from `lodash-es@4.17.23`. Version-based scans flag that version for [CVE-2026-4800](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) and [CVE-2026-2950](https://github.com/advisories/GHSA-f23m-r3pf-42rh). For the 3.0.2 Webview bundle, a module inventory and a bundle hash comparison confirmed zero instances of the affected functions. Check applicability again whenever the renderer bundle changes.
+The 3.0.3 Webview bundle uses `lodash-es@4.18.1` and includes modules from `lodash-es@4.17.23` embedded by `@mermaid-js/parser`. The newer version is outside the affected ranges for [CVE-2026-4800](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) and [CVE-2026-2950](https://github.com/advisories/GHSA-f23m-r3pf-42rh). Source maps for the hash-matched bundle and the upstream parser confirm that the affected `template`, `unset`, `omit`, and `pullAt` implementations and their affected helpers from 4.17.23 are absent from the shipped bundle.
 
 ### js-yaml used by Mermaid
 
@@ -165,6 +166,10 @@ Reading Antigravity history and writing a generated SQLite cache are separate op
 ### Metadata-only Codex sessions
 
 The optional History filter reads local Codex records and hides a session only when it can verify that the file contains a single valid standalone metadata record. The filter controls visibility in the History view and stores its toggle in VS Code workspace state.
+
+### Codex conversation links
+
+The extension resolves Codex thread links through the verified local history inventory. It checks that both sessions are within enabled Codex history locations and reads the destination and any inherited history through file handles verified against those locations.
 
 ### Codex usage-limit and credit displays
 

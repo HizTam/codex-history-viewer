@@ -2,7 +2,7 @@
 
 Browse, search, and organize past Codex CLI, Claude Code, and Antigravity sessions. Resume sessions through supported editor extensions or prepared CLI commands.
 
-Version **3.0.2** (2026-12-02).
+Version **3.0.3** (2026-12-10).
 
 ![Codex History Viewer screenshot](media/screenshot.png)
 
@@ -83,7 +83,7 @@ The Session Viewer renders local session files as readable timelines. It support
 
 If the timeline is empty, a card near the top identifies any available details, such as the execution environment, tool execution records, or usage. Select **Show details** on the card to view them. If the session has no conversation or details to display, the card says so.
 
-Use **Open Session as Markdown** for a transcript document.
+Use **Open Session as Markdown** for a transcript document. See [Transcript links](docs/commands.md#transcript-links) for opening related sessions and files.
 
 Markdown tables use visible cell separators, wrap long content, and scroll horizontally within the table when needed. Each table has an action for copying only that table in its original Markdown form.
 
@@ -378,12 +378,15 @@ See the [Command Reference](docs/commands.md) for view buttons, context menus, a
 - If the official Codex extension stops reopening a session, try `Developer: Reload Webviews`, then `Developer: Restart Extension Host`, then `Developer: Reload Window`.
 - **Move to Archive** and **Move to Codex History** use the official Codex provider when available. Moving archived sessions back to normal history can fall back to a filesystem move if needed.
 
-## What's New in 3.0.2
+## What's New in 3.0.3
 
-- Added an optional filter to hide metadata-only Codex sessions from History.
-- Added a Session Viewer card that points to available details or explains why the timeline is empty.
+- Follow a thread link from a local Codex session to open the linked conversation in a separate tab.
+- Select a range of lines from a file link in the Session Viewer or a Markdown transcript.
+- Failed Codex turns are labeled **Failed** in the Session Viewer. History Insights excludes them from completed and interrupted turn counts.
+- **Hide Metadata-only Sessions** now also hides eligible Codex sessions in `legacy` history mode.
+- Antigravity conversations without a workspace no longer prevent other conversations from appearing in History.
 
-The first History load after updating may take longer while the history cache is rebuilt.
+The first History load or search after updating may take longer while the extension rebuilds its caches.
 
 ## Changelog
 
@@ -391,7 +394,7 @@ See [CHANGELOG](CHANGELOG.md).
 
 ## Security
 
-Use Codex History Viewer v3.0.1 or later. See [SECURITY](SECURITY.md) for the Zstandard, Markdown, and diagram-rendering security updates and the development/build Node.js **24.22.3** security update, plus the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files.
+Use Codex History Viewer v3.0.3 or later. This release updates Mermaid's DOMPurify sanitizer to **3.5.1** and uses **Node.js 24.24.0 LTS** for development and builds. The security policy covers the Zstandard and Markdown fixes and the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files. [Security Policy](SECURITY.md)
 
 ## Privacy
 

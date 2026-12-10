@@ -15,8 +15,22 @@ export class AntigravityReadError extends Error {
     this.name = "AntigravityReadError";
   }
 }
-export type AntigravityIssue = "unknownStep" | "invalidStep" | "unknownPayload" | "unmatchedTool"
-  | "duplicateTool" | "truncated" | "unsupportedAttachment" | "unknownUsage" | "jsonlFallback";
+export const ANTIGRAVITY_ISSUES = ["unknownStep", "invalidStep", "unknownPayload", "unmatchedTool",
+  "duplicateTool", "truncated", "unsupportedAttachment", "incompletePlannerText", "incompleteSubagentLaunch", "unknownUsage", "jsonlFallback"] as const;
+export type AntigravityIssue = typeof ANTIGRAVITY_ISSUES[number];
+const issueCodes: ReadonlySet<string> = new Set(ANTIGRAVITY_ISSUES);
+export function isAntigravityIssue(value: unknown): value is AntigravityIssue {
+  return typeof value === "string" && issueCodes.has(value);
+}
+
+export const ANTIGRAVITY_SUBAGENT_SPEC_LIMIT = 256;
+export const ANTIGRAVITY_SUBAGENT_SESSION_LIMIT = 10_000;
+export const ANTIGRAVITY_SUBAGENT_NAME_LIMIT = 128;
+export const ANTIGRAVITY_SUBAGENT_STEP_TYPE = 127;
+export function isAntigravitySubagentName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= ANTIGRAVITY_SUBAGENT_NAME_LIMIT &&
+    value.trim() === value && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+}
 
 export interface AntigravitySessionLocator {
   readonly rootPath: string;
@@ -76,6 +90,7 @@ export interface AntigravityStep {
   readonly usage?: AntigravityUsage;
   readonly input?: { readonly text: string; readonly queued: boolean; readonly clientMessageId?: string; readonly attachments: readonly AntigravityAttachment[] };
   readonly planner?: { readonly text: string; readonly thinking?: string; readonly redactedThinking: boolean; readonly thinkingDurationMs?: number; readonly messageId?: string; readonly stopReason?: number; readonly tools: readonly AntigravityToolCall[] };
+  readonly subagentLaunchNames?: readonly (string | null)[];
   readonly generic?: { readonly arguments: Readonly<Record<string, string>>; readonly output: string; readonly files: readonly AntigravityFileEvidence[]; readonly hidden: boolean };
   readonly fallbackTools?: readonly { readonly name: string; readonly argumentsJson: string }[];
   readonly fallbackInput?: string;

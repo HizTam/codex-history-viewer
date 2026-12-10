@@ -89,7 +89,7 @@ export type IndexedSearchRole = "user" | "assistant" | "developer" | "tool";
 export interface IndexedSearchMessage {
   readonly inputId?: string;
   readonly progressId?: string;
-  readonly progressKind?: "narration" | "thinking" | "queuedInput" | "pluginNote";
+  readonly progressKind?: "narration" | "thinking" | "queuedInput" | "pluginNote" | "subagentLaunches";
   readonly messageIndex: number;
   readonly role: IndexedSearchRole;
   readonly source: "message" | "toolArguments" | "toolOutput";
@@ -1992,7 +1992,7 @@ export function isValidIndexedSearchMessage(m: unknown): m is IndexedSearchMessa
     if (isClaudeTranscriptNoticeId(progressId)) return source === "message" && role === "assistant" && progressKind === "pluginNote";
     const native = isAntigravityProgressId(progressId);
     if ((!native && !isClaudeProgressId(progressId)) || source !== "message" ||
-      (native ? (progressKind !== "thinking" || role !== "assistant") && (progressKind !== "queuedInput" || role !== "user")
+      (native ? (progressKind !== "thinking" && progressKind !== "subagentLaunches" || role !== "assistant") && (progressKind !== "queuedInput" || role !== "user")
         : (progressKind !== "narration" && progressKind !== "thinking") || role !== "assistant")) return false;
   } else if (progressKind !== undefined) return false;
   return true;

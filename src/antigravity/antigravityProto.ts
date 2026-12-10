@@ -84,6 +84,22 @@ export class AntigravityProto {
       return new AntigravityProto(value.value, this.depth + 1);
     });
   }
+  public *messageEntries(field: number): IterableIterator<AntigravityProto | AntigravityProtoError> {
+    const entries = (this.values.get(field) ?? []).map(value => {
+      if (value.wire !== 2) throw new AntigravityProtoError("wire");
+      return value.value;
+    });
+    for (const bytes of entries) {
+      try { yield new AntigravityProto(bytes, this.depth + 1); }
+      catch (error) {
+        if (!(error instanceof AntigravityProtoError)) throw error;
+        yield error;
+      }
+    }
+  }
+  public fieldNumbers(): IterableIterator<number> {
+    return this.values.keys();
+  }
   public strings(field: number, maximum = ANTIGRAVITY_MAX_BLOB_BYTES): readonly string[] {
     return (this.values.get(field) ?? []).map(value => {
       if (value.wire !== 2) throw new AntigravityProtoError("wire");

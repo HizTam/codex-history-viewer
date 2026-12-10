@@ -7,6 +7,7 @@ import { ANTIGRAVITY_FILE_EDIT_BUDGET, type decodeAntigravityFileEdit } from "./
 import { AntigravityProtoError } from "./antigravityProto";
 import { readAntigravityJsonl } from "./antigravityJsonl";
 import { ANTIGRAVITY_MAX_BLOB_BYTES, ANTIGRAVITY_MAX_COLLECTION_ITEMS, ANTIGRAVITY_MAX_SESSION_BYTES, ANTIGRAVITY_MAX_SESSIONS, ANTIGRAVITY_MAX_SUMMARY_BYTES, ANTIGRAVITY_PROFILE, ANTIGRAVITY_UUID, AntigravityReadError, antigravitySummarySize } from "./antigravityTypes";
+import { ANTIGRAVITY_SUBAGENT_SESSION_LIMIT } from "./antigravityTypes";
 import type { AntigravityIssue, AntigravityMetadata, AntigravityStep, AntigravitySummaryRecord } from "./antigravityTypes";
 import type { AntigravityReaderRequest, AntigravityReaderResult, AntigravitySessionData, AntigravitySummaryData } from "./antigravityReaderTypes";
 
@@ -97,7 +98,8 @@ function readMetadata(db: SqliteDatabase, conversationId: string): AntigravityMe
 function parseSummary(row: SqliteRow): AntigravitySummaryRecord {
   const conversationId = text(row.conversation_id, 128);
   if (!ANTIGRAVITY_UUID.test(conversationId)) throw new AntigravityReadError("format");
-  const workspaceJson: unknown = JSON.parse(text(row.workspace_uris, 1048576));
+  const workspaceText = text(row.workspace_uris, 1048576);
+  const workspaceJson: unknown = workspaceText === "" ? [] : JSON.parse(workspaceText);
   if (!Array.isArray(workspaceJson) || workspaceJson.length > ANTIGRAVITY_MAX_COLLECTION_ITEMS || !workspaceJson.every(value => typeof value === "string" && value.length <= 32768 && !value.includes("\0"))) throw new AntigravityReadError("format");
   const lastModified = row.last_modified_time === null ? "" : text(row.last_modified_time, 128);
   const milliseconds = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/.test(lastModified) ? Date.parse(lastModified.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(lastModified) ? lastModified : lastModified + "Z") : NaN;
@@ -183,6 +185,7 @@ export async function readAntigravityDatabase(request: AntigravityReaderRequest,
           const steps: AntigravityStep[] = [], issues = new Set<AntigravityIssue>();
           const fileEdits: Array<NonNullable<AntigravitySessionData["fileEdits"]>[number]> = [];
           const editBudget = { ...ANTIGRAVITY_FILE_EDIT_BUDGET };
+          let remainingLaunches = ANTIGRAVITY_SUBAGENT_SESSION_LIMIT;
           const unavailableFileEditSteps: number[] = [];
           let fileEditScanIncomplete = false;
           const digest = createHash("sha256"); digest.update(JSON.stringify(metadata)); digest.update("\n");
@@ -215,6 +218,13 @@ export async function readAntigravityDatabase(request: AntigravityReaderRequest,
                 const includeContent = editBudget.bytes > 0 && editBudget.lines > 0 && editBudget.records > 0;
                 step = decodeAntigravityStep({ index, type, status, format, metadata: blob(data.metadata), renderInfo: blob(data.render_info), payload: blob(data.step_payload) },
                   request.includeFileEdits === true ? { includeContent, collect: edit => { nativeEdit = edit; } } : undefined);
+              }
+              if (step.subagentLaunchNames) {
+                if (step.subagentLaunchNames.length > remainingLaunches) {
+                  step = { ...step, subagentLaunchNames: remainingLaunches > 0 ? step.subagentLaunchNames.slice(0, remainingLaunches) : undefined,
+                    issues: [...new Set<AntigravityIssue>([...step.issues, "incompleteSubagentLaunch"])] };
+                }
+                remainingLaunches -= step.subagentLaunchNames?.length ?? 0;
               }
               const encoded = JSON.stringify(step), encodedBytes = Buffer.byteLength(encoded, "utf8");
               if (semanticBytes + encodedBytes > ANTIGRAVITY_MAX_SESSION_BYTES) {

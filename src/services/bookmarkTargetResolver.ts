@@ -50,6 +50,7 @@ export function buildTimelineBookmarkTarget(
   if (!item || typeof item !== "object") return null;
   // Timing-only thinking must not create invisible bookmark targets.
   if ((item.type === "claudeProgress" || item.type === "antigravityProgress") && item.kind === "thinking" && !item.body.trim()) return null;
+  if (item.type === "antigravityProgress" && item.kind === "subagentLaunches" && !getAntigravityTargetFingerprint(item)) return null;
   const kind = getBookmarkTargetKind(item);
   if (!kind) return null;
   const legacyTimestamp = item.type === "claudeVoiceCall" && item.messageIndex !== undefined
@@ -214,7 +215,8 @@ function getBookmarkGroupId(item: ChatTimelineItem): string | undefined {
 
 function getBookmarkTitle(item: ChatTimelineItem, itemIndex: number): string {
   if (item.type === "claudeVoiceCall") return t("chat.claudeVoiceCall.title");
-  if (item.type === "antigravityProgress") return t(`chat.antigravityProgress.${item.kind}`);
+  if (item.type === "antigravityProgress") return item.kind === "subagentLaunches"
+    ? t("chat.antigravityProgress.subagentLaunches", item.launchCount ?? 0) : t(`chat.antigravityProgress.${item.kind}`);
   if (item.type === "claudeQueuedInput") return t("chat.claudeQueuedInput");
   if (item.type === "claudeProgress") return t(`chat.claudeProgress.${item.kind}`);
   if (item.type === "message") {

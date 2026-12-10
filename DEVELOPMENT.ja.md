@@ -1,7 +1,7 @@
 # Codex History Viewer 開発ドキュメント（日本語）
 
-- 最終更新: 2026-12-01
-- 対象バージョン: 3.0.1
+- 最終更新: 2026-12-10
+- 対象バージョン: 3.0.3
 
 ## 1. 概要
 
@@ -42,8 +42,11 @@
 - Universal構成のまま実行環境の`node:sqlite`を使用する。元DB Readerが使えない環境でもCodex/Claudeの従来形式の読み取りを維持する。生成cacheの安全性probeと元DB Readerの可否は別に判定する
 - 1 Worker/接続へ要求を集約する。同一要求のconsumerごとにキャンセルし、設定変更時はroot権限を即時失効させ、旧Workerの実終了前に置換しない。待機を含む要求30秒、進捗停止15秒、異なる要求64件を上限とする
 - schema、UUID、SQLの型・状態とprotobuf envelopeを検証する。ページ間の変更を同一接続のdata_versionとファイル同一性で検知し、不安定なら1回再試行する。未知情報・上限超過はpartialまたは読取不能として扱う
+- 要約 DB の `workspace_uris` は、検証済みの空文字をワークスペースなしの空配列として読み取る。空白だけの文字列、不正な JSON、SQL 型やサイズが不正な値は一覧の部分取得として扱う
 - 共通projectorがSession Viewer、検索、分析、File AI、Markdown、Handoffのメッセージ番号とnative identityを揃える。Thinking・追加入力は独立カードであり、未確認の追加入力をhuman turnへ変換しない
 - DBの既知payloadを優先する。補助JSONLは同一UUIDの固定logだけを参照し、fullまたは通常logの片方を使う。未知DB payloadの補完に限定し、usage・call ID・turn所属を推測しない
+- Antigravity 1.14.0 の構造化応答では、従来の応答本文フィールドがない場合に `steps` の確認済みモデル出力テキストを読み取る。未対応・不正な本文片の部分読取通知は、確認済みの利用量の表示に影響させない
+- Antigravity のサブエージェント起動は、連続して同一ターン・同一実行に属する記録をまとめる。確認済みの名前を Session Viewer、検索、Markdown に表示する。同じ行の利用量と既存のしおりの照合を維持する
 - native identityはroot namespaceとUUIDで分離する。しおりのportable fingerprintはroot・表示時刻・言語へ依存せず、native targetと内容・partial状態を照合する
 - 一覧、プロジェクト関連付け、ピン、非表示、タグ/ノート、custom title、しおり、ターン、Insights、検索、Markdownに対応する。元履歴のDelete/Promote/Archive/Moveとnative import/exportは拒否し、複数選択にnativeが含まれる場合は全体を開始前に拒否する
 - File AIはnativeの表示統計または復元可能な編集要求を未確認として表示する。実際の適用済み完全diff、利用枠の残り％、不明なmodel/effort/usageを推測しない。未確認変更を確定変更合計へ加算しない
@@ -201,6 +204,7 @@
   - メタデータのみの Codex セッションを隠すフィルターは既定でオフ。「履歴を絞り込む…」と履歴ツールバーの「…」の「Codex」サブメニューで、同じワークスペース状態を切り替える。拡張機能のソース設定で Codex が有効なときは、履歴ビューのソース絞り込みにかかわらず「圧縮状態」の直後に区切り線と「Codex」を表示する。ソース設定から Codex を外すと両方を非表示にする。履歴サマリーの走査で、空白行を除いて有効な `session_meta` が1件だけあり、親履歴・フォーク・エージェント依存がない場合に判定を記録する。現在の設定で Codex の履歴一覧を検証できた場合に、履歴ツリーへ適用する。メッセージを追記して更新すると表示される。手動非表示は既存の保存状態に従う
   - オン・オフは VS Code のワークスペース単位で保存し、同じワークスペース内で参照するすべてのプロジェクトに適用する。起動時の表示方法が「毎回設定値から開始」の場合も、このオン・オフは保存値を使う。メタデータのみの判定を履歴サマリーに保存するため、3.0.2 でキャッシュ互換性番号を更新し、更新後の初回読み込みで履歴キャッシュを再構築する。このフィルターによる表示対象の変更は履歴ツリーに限る
   - 非表示の確定では既知のメタデータ項目を検証する。置換文字を含む候補は元の通常・圧縮データを厳格な UTF-8 として再確認する。子エージェントや活動時刻など、単独のメタデータと両立しない情報のある保存済みサマリーは再走査する
+  - 3.0.3 では明示的な `history_mode: "legacy"` も、モード省略時と同じく `ordinal` の省略または数値 `0` を許容する。`paginated` では数値 `0` を必須とする。以前の履歴サマリーは保存契約の識別値が変わるため、元の履歴ファイルから再作成される。
   - プロジェクト表示: `一覧表示` / `プロジェクト別表示`
   - プロジェクト対象範囲: `すべて` / `現在のプロジェクトグループ`。実効対象は`ProjectSelection`を正本とし、後者は現在workspaceの1groupを選んだことを表す保存UI状態として扱う
   - プロジェクト (`cwd`) に別名が設定されている場合は、プロジェクト見出し、セッション行の CWD 表示、tooltip、絞り込み表示で別名を優先する
@@ -442,11 +446,11 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 
 | 対象 | 実装の定数 | 現行値 |
 | --- | --- | ---: |
-| History summary | `SUMMARY_CACHE_ALGO_VERSION` | 32 |
+| History summary | `SUMMARY_CACHE_ALGO_VERSION` | 34 |
 | Search index | `SEARCH_INDEX_FILE_VERSION` | 38 |
 | Analysis cache schema | `SESSION_ANALYSIS_CACHE_SCHEMA_VERSION` | 2 |
-| Antigravity Analysis | `SESSION_ANALYSIS_ANTIGRAVITY_PARSER_VERSION` | 1 |
-| Codex Analysis | `SESSION_ANALYSIS_CODEX_PARSER_VERSION` | 19 |
+| Antigravity Analysis | `SESSION_ANALYSIS_ANTIGRAVITY_PARSER_VERSION` | 2 |
+| Codex Analysis | `SESSION_ANALYSIS_CODEX_PARSER_VERSION` | 20 |
 | Claude Code Analysis | `SESSION_ANALYSIS_CLAUDE_PARSER_VERSION` | 20 |
 | Codex Branch Navigation | `CODEX_FORK_NAVIGATION_ALGORITHM_VERSION` | 6 |
 
@@ -1082,6 +1086,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - `chat.assistantLongMessageFolding`
 - `chat.stickyUserPrompt`
 - `chat.turnTimeline.mode`
+  - `task_complete` に正規のエラーが記録された Codex ターンは「失敗」と表示し、Insights の成功・中断件数から除く
 - `chat.turnQuota.windows`
 - `images.enabled`
 - `images.maxSizeMB`
@@ -1782,6 +1787,9 @@ CLI 再開用の実行ファイルパス設定は追加しない。CLI executabl
 
 ### 4.12 ローカルファイルリンク
 
+- `:25-27` または `#L25-L27` で指定した範囲は終端行の末尾まで選択する。Session Viewer と拡張内 Markdown の双方で、既存の作業ディレクトリとプロジェクトのパス再関連付けを使う
+- `[ラベル](codex://threads/<UUID>)` のインラインリンクは、確定済みの現在の Codex 履歴から一意に特定できる場合、Session Viewer または Markdown の別タブで表示する。初回表示まで元と対象を再確認し、表示元の会話 ID とリンク先の UUID を実データに照合する。圧縮・展開後に同じ Markdown タブを開き直した場合は、新しく表示した履歴のパスを照合に使う。対象と継承履歴は許可済みルートに属する実体を確認した読み取りハンドルから取得する
+
 - `src/utils/localFileLinks.ts`
   - Webview / transcript 内のローカルパス文字列を VS Code URI に変換する
   - ワークスペース相対パス・行番号指定（`#L39`・`#L39-L45`・`#L39C2`）に対応する
@@ -1858,7 +1866,7 @@ CLI 再開用の実行ファイルパス設定は追加しない。CLI executabl
 - `completeness` の省略または `partial` 指定では欠落したキーを英語で補完し、`complete` は欠落をエラーにする。補完元の既定言語は `complete` 必須で、既存英日にも引き続き明記する。省略時の正規化はメモリー内だけで行い、原本は書き換えず、明示的な `partial` と同じ生成物を得る。これは翻訳ファイルの検証方針であり、利用者向け設定ではない。`null` などの不正な `completeness` 値、訳文の空文字、未知キー、型不正、プレースホルダーの過不足は省略時も拒否する。
 - `manifest` はコマンド名・設定説明など、`runtime` は `t(...)` で参照する通知・QuickPick・Webviewの文言を担当する。新しい文言は英日正本へ追加し、Webviewでは `localization/webview-keys.json` に対応を記載する。動的キーは `localization/key-usage.json` で許容集合を管理する。
 
-追加言語はこの1ファイルを置いて再ビルド・配布することで反映する。インストール済み拡張へのファイル追加だけでは静的manifestは更新されない。Node / ICUによる名前の差を防ぐため、生成環境は `.node-version` の Node 24.22.3 / ICU 78.3 に固定する。
+追加言語はこの1ファイルを置いて再ビルド・配布することで反映する。インストール済み拡張へのファイル追加だけでは静的manifestは更新されない。Node / ICUによる名前の差を防ぐため、生成環境は `.node-version` の Node.js と ICU 78.3 に固定する。
 
 `scripts/generate-localization.mjs` は、設定の言語enum、`package.nls*.json`、`l10n/bundle.l10n*.json`、`src/generated/*`、`media/generated/localization.js` を生成する。翻訳本文を含む生成JSON・TS・JSはGit管理外とし、直接編集しない。翻訳正本、UI定義、`package.json` と、翻訳本文を含まない `localization/generated-files.json` を管理対象とする。台帳は所有ファイルとhashを記録し、所有外ファイルや手編集された生成物を上書きしない。削除した言語の所有済み生成物だけを除去する。台帳自体がない、または壊れている場合は生成を停止し、無条件に上書きしない。全入力の検証後に一時ファイルから置換し、所有記録を最後に更新する。重複JSONキー、不正UTF-8、BOM、CRLF、危険なプロパティ・パス、リンク、サイズ上限超過を拒否する。
 
@@ -1984,7 +1992,7 @@ UI の辞書管理と日本語への翻訳は区別する。`From` / `To`、メ�
 
 ### 5.1 セットアップ
 
-開発・生成・検証・パッケージ作成には `.node-version` に指定した公式 Node.js 24.22.3 / ICU 78.3 を選択して使用する。2026年11月のセキュリティ修正と従来の Brotli CVE-2026-111497 の修正を含み、ローカライズ生成時の言語名の再現性を固定する。作業前に `node --version` が `.node-version` と一致することを確認する。KaTeX のCLI用依存 `commander@15` の Node.js 22.12.0 以上、`@vscode/vsce@4.1.1` の Node.js 22 以上という下限も満たす。これらの開発用ツールはVSIXへ含めず、VS Code拡張の実行環境要件は変更しない。
+開発・生成・検証・パッケージ作成には `.node-version` に指定した公式 Node.js と ICU 78.3 を使用する。指定版には2026年12月のセキュリティ修正と従来の Brotli CVE-2026-111497 の修正が含まれる。作業前に `node --version` が `.node-version` と一致することを確認する。KaTeX のCLI用依存 `commander@15` の Node.js 22.12.0 以上、`@vscode/vsce@4.1.1` の Node.js 22 以上という下限も満たす。VSIX に含まれる拡張は VS Code の Extension Host で動作する。[Node.js のセキュリティ告知](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
 
 パッケージ作成時の `@vscode/vsce` 配下に限り、`minimatch` を 11.0.10 に固定する。公開前にロックファイルのアドバイザリ照会と収録パス一覧の照合を行う。該当するアドバイザリは [SECURITY.md](SECURITY.md#development-dependency-advisories) を参照する。
 
@@ -2009,7 +2017,7 @@ npm run sync:katex
 
 配布する Markdown renderer は `markdown-it@14.3.3` とする。従来の linkification / smartquotes 修正に加え、複数行参照定義による DoS（CVE-2026-111758）と inline HTML parser の修正を含む v14 の保守版を使う。参照定義の問題は html:false でも到達する。v15 は package 構成と linkification の既定値を含む破壊的変更があるため採用せず、既存の fuzzy email / `mailto:` 自動検出無効化と link validation を維持する。
 
-Session Viewer では typographer を有効にせず html:false を維持する。Mermaid 11.17.2 へ同梱する DOMPurify は scoped override で 3.4.17 に固定し、既存の SVG 検証と描画制限を維持する。現在の配布依存バージョンと公開向けの説明は SECURITY.md、著作権・ライセンスの表記は THIRD_PARTY_NOTICES.txt に合わせる。
+Session Viewer では typographer を有効にせず html:false を維持する。Mermaid 11.17.2 へ同梱する DOMPurify は scoped override で 3.5.1 に固定し、既存の SVG 検証と描画制限を維持する。現在の配布依存バージョンと公開向けの説明は SECURITY.md、著作権・ライセンスの表記は THIRD_PARTY_NOTICES.txt に合わせる。
 
 KaTeX 0.18.0 では一部の内部 CSS class に `katex-` prefix が追加された。Chat Webview の独自 CSS は公開 class の `.katex` と `.katex-display` だけを参照し、内部 API も使用しない。今後も KaTeX が生成する HTML と stylesheet の class を一致させるため、JavaScript と CSS を別versionへ分離せず、同じ package から同時に同期する。内部 class へ依存する独自 selector や HTML 後処理は追加しない。
 

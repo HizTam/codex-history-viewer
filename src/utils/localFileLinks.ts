@@ -9,6 +9,8 @@ export type LinkedFileTarget = {
   fsPath: string;
   line?: number;
   column?: number;
+  endLine?: number;
+  endColumn?: number;
   relocatedFrom?: string;
 };
 
@@ -39,27 +41,39 @@ export async function resolveLocalFileLinkTarget(
     claudeSessionFsPath?: string;
     allowMissing?: boolean;
     literalPath?: boolean;
+    markdownHref?: boolean;
   },
 ): Promise<LinkedFileTarget | null> {
-  const parsed = options?.literalPath ? parseLiteralLocalFilePath(rawFsPath) : splitPathAndLocation(rawFsPath);
+  const parsed = options?.literalPath ? parseLiteralLocalFilePath(rawFsPath)
+    : options?.markdownHref ? tryParseLocalFileLink(rawFsPath) : splitPathAndLocation(rawFsPath);
   if (!parsed) return null;
 
   const requestedLine = sanitizePositiveInteger(options?.requestedLine);
   const requestedColumn = sanitizePositiveInteger(options?.requestedColumn);
+  const location = { line: requestedLine ?? parsed.line, column: requestedColumn ?? parsed.column,
+    ...(requestedLine === undefined && requestedColumn === undefined && parsed.endLine !== undefined
+      ? { endLine: parsed.endLine, endColumn: parsed.endColumn } : {}) };
+  const href = rawFsPath.trim();
+  const fileUri = options?.markdownHref ? parseFileUriParts(href) : null;
+  const rawPathLiteral = fileUri && !fileUri.hash ? fileUri.fsPath : options?.markdownHref ? safeDecodeURIComponent(href) : href;
 
   if (parsed.kind === "absolute") {
-    const rawPathLiteral = String(rawFsPath ?? "").trim();
-    // Try the raw literal only when suffix parsing changed the path, so filenames that
-    // literally contain fragments such as `#L39` are not misinterpreted as line suffixes.
-    if (rawPathLiteral !== parsed.fsPath && (await pathExists(rawPathLiteral))) {
-      return { fsPath: rawPathLiteral, line: requestedLine, column: requestedColumn };
+    const mappings = options?.projectPathMappings ?? [];
+    // Check literal filenames in both locations before interpreting an ambiguous suffix.
+    if (rawPathLiteral !== parsed.fsPath && isAbsolutePathLike(rawPathLiteral)) {
+      if (await pathExists(rawPathLiteral)) {
+        return { fsPath: rawPathLiteral, line: requestedLine, column: requestedColumn };
+      }
+      const relocatedLiteral = mapAssociatedProjectPath(rawPathLiteral, mappings);
+      if (relocatedLiteral && await pathExists(relocatedLiteral.fsPath)) {
+        return { fsPath: relocatedLiteral.fsPath, line: requestedLine, column: requestedColumn, relocatedFrom: rawPathLiteral };
+      }
     }
-    const relocated = mapAssociatedProjectPath(parsed.fsPath, options?.projectPathMappings ?? []);
+    const relocated = mapAssociatedProjectPath(parsed.fsPath, mappings);
     if (relocated && (options?.allowMissing || await pathExists(relocated.fsPath))) {
       return {
         fsPath: relocated.fsPath,
-        line: requestedLine ?? parsed.line,
-        column: requestedColumn ?? parsed.column,
+        ...location,
         relocatedFrom: parsed.fsPath,
       };
     }
@@ -67,29 +81,30 @@ export async function resolveLocalFileLinkTarget(
     if (await pathExists(parsed.fsPath)) {
       return {
         fsPath: parsed.fsPath,
-        line: requestedLine ?? parsed.line,
-        column: requestedColumn ?? parsed.column,
+        ...location,
       };
     }
     return {
       fsPath: parsed.fsPath,
-      line: requestedLine ?? parsed.line,
-      column: requestedColumn ?? parsed.column,
+      ...location,
     };
   }
 
   const baseDirs = collectLocalLinkBaseDirs(...(options?.baseDirs ?? []));
   // History navigation can refer to deleted files; use the authoritative first base only.
   if (options?.allowMissing && baseDirs[0]) {
-    return { fsPath: path.resolve(baseDirs[0], parsed.fsPath), line: requestedLine ?? parsed.line, column: requestedColumn ?? parsed.column };
+    return { fsPath: path.resolve(baseDirs[0], parsed.fsPath), ...location };
   }
   for (const baseDir of baseDirs) {
+    if (rawPathLiteral !== parsed.fsPath && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(rawPathLiteral)) {
+      const literal = path.resolve(baseDir, rawPathLiteral);
+      if (await pathExists(literal)) return { fsPath: literal, line: requestedLine, column: requestedColumn };
+    }
     const candidate = path.resolve(baseDir, parsed.fsPath);
     if (!(await pathExists(candidate))) continue;
     return {
       fsPath: candidate,
-      line: requestedLine ?? parsed.line,
-      column: requestedColumn ?? parsed.column,
+      ...location,
     };
   }
 
@@ -99,8 +114,7 @@ export async function resolveLocalFileLinkTarget(
   if (claudeTempCandidate) {
     return {
       fsPath: claudeTempCandidate,
-      line: requestedLine ?? parsed.line,
-      column: requestedColumn ?? parsed.column,
+      ...location,
     };
   }
 
@@ -116,16 +130,19 @@ function parseLiteralLocalFilePath(value: string): ParsedLocalFileLink | null {
   return { fsPath: text, kind: "relative" };
 }
 
-export async function openLinkedFileInEditor(target: LinkedFileTarget): Promise<boolean> {
+export async function openLinkedFileInEditor(target: LinkedFileTarget, isCurrent: () => boolean = () => true): Promise<boolean> {
   try {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(target.fsPath));
+    if (!isCurrent()) return false;
     const opts: vscode.TextDocumentShowOptions = {
       preview: false,
       preserveFocus: false,
     };
     if (target.line !== undefined) {
       const pos = new vscode.Position(Math.max(0, target.line - 1), Math.max(0, (target.column ?? 1) - 1));
-      opts.selection = new vscode.Range(pos, pos);
+      const end = target.endLine === undefined ? pos
+        : doc.validatePosition(new vscode.Position(target.endLine - 1, (target.endColumn ?? MAX_EDITOR_COLUMN) - 1));
+      opts.selection = new vscode.Range(doc.validatePosition(pos), end);
     }
     await vscode.window.showTextDocument(doc, opts);
     return true;
@@ -162,6 +179,11 @@ function parseFromVscodeResourceCdn(href: string): ParsedLocalFileLink | null {
 }
 
 function parseFromFileUri(href: string): ParsedLocalFileLink | null {
+  const fileUri = parseFileUriParts(href);
+  return fileUri ? splitPathAndLocation(fileUri.fsPath + fileUri.hash, { allowHashSuffix: !!fileUri.hash }) : null;
+}
+
+function parseFileUriParts(href: string): { fsPath: string; hash: string } | null {
   if (!href.toLowerCase().startsWith("file://")) return null;
 
   let url: URL;
@@ -171,10 +193,10 @@ function parseFromFileUri(href: string): ParsedLocalFileLink | null {
     return null;
   }
 
-  let decodedPath = safeDecodeURIComponent(`${url.pathname || ""}${url.hash || ""}`);
+  let decodedPath = safeDecodeURIComponent(url.pathname);
   if (/^\/[a-zA-Z]:\//.test(decodedPath)) decodedPath = decodedPath.slice(1);
   if (!decodedPath) return null;
-  return splitPathAndLocation(decodedPath, { allowHashSuffix: !!url.hash });
+  return { fsPath: decodedPath, hash: safeDecodeURIComponent(url.hash) };
 }
 
 function splitPathAndLocation(
@@ -182,29 +204,27 @@ function splitPathAndLocation(
   options?: { allowHashSuffix?: boolean; allowColonSuffix?: boolean },
 ): ParsedLocalFileLink | null {
   const text = String(pathLike || "").trim();
-  const kind = detectPathKind(text);
-  if (!kind) return null;
-
   const hashTarget = options?.allowHashSuffix === false ? null : parseHashPathLocation(text);
   if (hashTarget) return hashTarget;
 
   const colonTarget = options?.allowColonSuffix === false ? null : parseColonPathLocation(text);
   if (colonTarget) return colonTarget;
 
-  return { fsPath: text, kind };
+  const kind = detectPathKind(text);
+  return kind ? { fsPath: text, kind } : null;
 }
 
 function parseHashPathLocation(text: string): ParsedLocalFileLink | null {
   // Accept GitHub- and VS Code-style fragments such as `#L39`, `#L39C2`, and `#L39-L45`.
-  const match = text.match(/^(.*?)(?:#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?)$/i);
+  const match = text.match(/^(.*?)#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C(\d+))?)?$/i);
   if (!match) return null;
-  return buildLinkedFileTarget(match[1], match[2], match[3], text);
+  return buildLinkedFileTarget(match[1], match[2], match[3], text, match[4], match[5]);
 }
 
 function parseColonPathLocation(text: string): ParsedLocalFileLink | null {
-  const match = text.match(/^(.*?)(?::(\d+)(?::(\d+))?)$/);
+  const match = text.match(/^(.*?):(\d+)(?::(\d+)|-(\d+))?$/);
   if (!match) return null;
-  return buildLinkedFileTarget(match[1], match[2], match[3], text);
+  return buildLinkedFileTarget(match[1], match[2], match[3], text, match[4]);
 }
 
 function buildLinkedFileTarget(
@@ -212,21 +232,43 @@ function buildLinkedFileTarget(
   lineText: string | undefined,
   columnText: string | undefined,
   fallbackFsPath: string,
+  endLineText?: string,
+  endColumnText?: string,
 ): ParsedLocalFileLink | null {
   const fsPath = String(fsPathLike || "").trim();
   const kind = detectPathKind(fsPath);
   if (!kind) return null;
 
-  const line = sanitizePositiveInteger(lineText ? Number(lineText) : undefined);
-  const column = sanitizePositiveInteger(columnText ? Number(columnText) : undefined);
+  const line = parseLocationNumber(lineText);
+  const column = parseLocationNumber(columnText);
   if (line === undefined) return { fsPath: fallbackFsPath, kind };
+  if (endLineText !== undefined) {
+    const endLine = parseLocationNumber(endLineText), endColumn = parseLocationNumber(endColumnText);
+    if (endLine === undefined || endLine < line || columnText !== undefined && column === undefined ||
+      endColumnText !== undefined && endColumn === undefined || endLine === line && (endColumn ?? MAX_EDITOR_COLUMN) < (column ?? 1)) {
+      return { fsPath: fallbackFsPath, kind };
+    }
+    return { fsPath, line, column, endLine, endColumn, kind };
+  }
 
   return { fsPath, line, column, kind };
 }
 
+const MAX_EDITOR_COLUMN = 1_000_000_000;
+function parseLocationNumber(text: string | undefined): number | undefined {
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value >= 1 ? value : undefined;
+}
+
+export function linkedFileSelectionFragment(target: LinkedFileTarget): string {
+  if (target.line === undefined) return "";
+  const start = target.column === undefined ? `L${target.line}` : `L${target.line},${target.column}`;
+  return target.endLine === undefined ? start : `${start}-L${target.endLine},${target.endColumn ?? MAX_EDITOR_COLUMN}`;
+}
+
 function detectPathKind(input: string): "absolute" | "relative" | null {
   const text = String(input || "").trim();
-  if (!text) return null;
+  if (!text || /[\u0000-\u001f\u007f\u2028\u2029]/u.test(text)) return null;
   if (isAbsolutePathLike(text)) return "absolute";
   return looksLikeRelativePath(text) ? "relative" : null;
 }
@@ -250,7 +292,7 @@ function looksLikeRelativePath(input: string): boolean {
   if (text.includes("/") || text.includes("\\")) return true;
 
   const body = text.replace(/[?#].*$/u, "");
-  return /^[^\s\\/]+(?:\.[^\s\\/]+)+$/u.test(body);
+  return /^[^\\/]+\.[^\s.\\/]+$/u.test(body);
 }
 
 function sanitizePositiveInteger(value: number | undefined): number | undefined {

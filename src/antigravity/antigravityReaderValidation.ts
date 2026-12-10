@@ -2,17 +2,17 @@ import * as path from "node:path";
 import { ANTIGRAVITY_FILE_EDIT_BUDGET, inspectAntigravityFileEdit } from "./antigravityFileEdit";
 import { isRecord } from "../storage/sqliteRuntime";
 import { ANTIGRAVITY_MAX_COLLECTION_ITEMS, ANTIGRAVITY_MAX_SESSION_BYTES, ANTIGRAVITY_MAX_SESSIONS, ANTIGRAVITY_MAX_SUMMARY_BYTES, ANTIGRAVITY_PROFILE, ANTIGRAVITY_UUID, AntigravityReadError, antigravitySummarySize } from "./antigravityTypes";
+import { ANTIGRAVITY_ISSUES, ANTIGRAVITY_SUBAGENT_SESSION_LIMIT, ANTIGRAVITY_SUBAGENT_SPEC_LIMIT, ANTIGRAVITY_SUBAGENT_STEP_TYPE, isAntigravityIssue, isAntigravitySubagentName } from "./antigravityTypes";
 import type { AntigravityErrorCode, AntigravitySummaryRecord } from "./antigravityTypes";
 import type { AntigravityReaderRequest, AntigravityReaderResult } from "./antigravityReaderTypes";
 
 const CODES = new Set<AntigravityErrorCode>(["runtime", "storage", "schema", "format", "corrupt", "busy", "sourceChanged", "sourceUnavailable", "cancelled", "deadline", "stalled", "limit"]);
-const ISSUES = new Set(["unknownStep", "invalidStep", "unknownPayload", "unmatchedTool", "duplicateTool", "truncated", "unsupportedAttachment", "unknownUsage", "jsonlFallback"]);
 export function isAntigravityErrorCode(value: unknown): value is AntigravityErrorCode { return typeof value === "string" && CODES.has(value as AntigravityErrorCode); }
 const number = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const text = (value: unknown, maximum = 32768): boolean => typeof value === "string" && value.length <= maximum;
 const optionalText = (value: unknown): boolean => value === undefined || text(value, 16 * 1024 * 1024);
 const array = (value: unknown, limit: number): value is unknown[] => Array.isArray(value) && value.length <= limit;
-const issues = (value: unknown): boolean => array(value, ISSUES.size) && value.every(item => typeof item === "string" && ISSUES.has(item));
+const issues = (value: unknown): boolean => array(value, ANTIGRAVITY_ISSUES.length) && value.every(isAntigravityIssue);
 const date = (value: unknown): boolean => value === undefined || typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
 function metadata(value: unknown): boolean {
   return isRecord(value) && typeof value.conversationId === "string" && ANTIGRAVITY_UUID.test(value.conversationId)
@@ -41,6 +41,15 @@ function step(value: unknown): boolean {
     if (!isRecord(planner) || !text(planner.text, 16 * 1024 * 1024) || !optionalText(planner.thinking) || !optionalText(planner.messageId)
       || typeof planner.redactedThinking !== "boolean" || planner.thinkingDurationMs !== undefined && !number(planner.thinkingDurationMs)
       || planner.stopReason !== undefined && !number(planner.stopReason) || !array(planner.tools, ANTIGRAVITY_MAX_COLLECTION_ITEMS) || !planner.tools.every(tool)) return false;
+  }
+  if (value.subagentLaunchNames !== undefined) {
+    const names = value.subagentLaunchNames;
+    if (value.type !== ANTIGRAVITY_SUBAGENT_STEP_TYPE || !array(names, ANTIGRAVITY_SUBAGENT_SPEC_LIMIT) || !names.length ||
+      Object.keys(names).length !== names.length) return false;
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index];
+      if (!Object.hasOwn(names, index) || name !== null && !isAntigravitySubagentName(name)) return false;
+    }
   }
   if (value.generic !== undefined) {
     const generic = value.generic;
@@ -126,10 +135,12 @@ export function validateAntigravityResult(request: AntigravityReaderRequest, val
   else if (request.kind === "session") {
     if (isRecord(value) && metadata(value.metadata) && isRecord(value.metadata) && value.metadata.conversationId === request.locator.conversationId
       && typeof value.digest === "string" && /^[0-9a-f]{64}$/.test(value.digest) && issues(value.issues) && array(value.steps, 200000)) {
-      let previous = -1;
+      let previous = -1, remainingLaunches = ANTIGRAVITY_SUBAGENT_SESSION_LIMIT;
       valid = value.steps.every(item => {
         if (!step(item) || !isRecord(item) || typeof item.index !== "number" || item.index <= previous) return false;
-        previous = item.index; return true;
+        previous = item.index;
+        if (Array.isArray(item.subagentLaunchNames)) remainingLaunches -= item.subagentLaunchNames.length;
+        return remainingLaunches >= 0;
       });
       valid &&= request.includeFileEdits === true ? validateFileEdits(value, value.steps)
         : value.fileEdits === undefined && value.unavailableFileEditSteps === undefined && value.fileEditScanIncomplete === undefined;

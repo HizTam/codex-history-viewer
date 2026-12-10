@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { hasClaudeAgentPathShape, isClaudePathPart } from "../agents/claudeAgentMetadata";
 import { isBoundedSessionIdentityKey } from "../sessions/sessionIdentity";
 import * as vscode from "vscode";
-import { isCompressedSessionFile, resolveSessionFilePath } from "../utils/sessionFileReader";
+import { isCompressedSessionFile, resolveSessionFilePath, withSessionFileOpener, type SessionFileOpener } from "../utils/sessionFileReader";
 import type { HistoryService } from "../services/historyService";
 import type { SessionAnnotationStore } from "../services/sessionAnnotationStore";
 import type { PinStore } from "../services/pinStore";
@@ -32,8 +32,9 @@ import { ClaudeNativeBookmarkReader, isClaudeBookmarkSessionId } from "../servic
 import type { ChatOpenPositionStore } from "../services/chatOpenPositionStore";
 import type { SessionSummary } from "../sessions/sessionTypes";
 import { buildSessionSummary, resolveSessionIdentityKey } from "../sessions/sessionSummary";
-import { resolveCodexLogicalHistoryPlan } from "../sessions/codexHistoryBase";
+import { normalizeCodexHistoryId, resolveCodexLogicalHistoryPlan } from "../sessions/codexHistoryBase";
 import { areCodexRolloutRevisionsRelated, findSessionHistorySource } from "../sessions/codexRolloutRevisions";
+import { createCodexThreadFileOpener, parseCodexThreadLink, prepareCodexThreadNavigation, verifyCodexThreadFiles, type CodexThreadNavigationAccess } from "../sessions/codexHistoryThreadLink";
 import { stableTextSha256 } from "../utils/stableTextHash";
 import { isSessionProtocolContextTitle } from "../sessions/sessionTitleResolver";
 import { elapsedMs, formatDebugFields, nowMs, safeDebugBasename, sanitizeDebugError } from "../services/debugLogUtils";
@@ -196,6 +197,13 @@ type StartupSessionSelection = {
 };
 type ChatPanelState = {
   startupSelection?: StartupSessionSelection;
+  codexThreadFileOpener?: SessionFileOpener;
+  codexSessionId?: string;
+  pendingCodexThreadOpen?: {
+    access: CodexThreadNavigationAccess;
+    isSourceCurrent?: () => boolean;
+    rejected?: true;
+  };
   fsPath: string;
   restoredIdentityKey?: string;
   historySource?: SessionSummary["source"];
@@ -228,6 +236,7 @@ type SearchHistoryWebviewCandidate = SearchHistoryEntry & { key: string };
 type ExistingChatPanel = { panel: vscode.WebviewPanel; kind: ChatPanelKind };
 type SessionPanelOpenOptions = {
   startupSelection?: () => boolean;
+  codexThreadAccess?: CodexThreadNavigationAccess;
   revealMessageIndex?: number;
   revealTarget?: FileChangeHistoryRevealTarget;
   pageSearchSeed?: SessionPageSearchSeed;
@@ -1132,6 +1141,7 @@ export class ChatPanelManager implements vscode.Disposable {
     options: SessionPanelOpenOptions & {
       fallbackKind: "reusable" | "session" | "newTemporary";
       promoteReusable?: boolean;
+      isRevealCurrent?: () => boolean;
     },
   ): Promise<void> {
     const reusableOpenGeneration = options.fallbackKind === "reusable"
@@ -1140,10 +1150,20 @@ export class ChatPanelManager implements vscode.Disposable {
     const isRequestCurrent = (): boolean =>
       (reusableOpenGeneration === undefined || this.reusableOpenGeneration === reusableOpenGeneration) &&
       (!options.isRequestCurrent || options.isRequestCurrent());
-    if (!isRequestCurrent()) return;
+    const access = options.codexThreadAccess;
+    const canReveal = () => isRequestCurrent() && (options.isRevealCurrent?.() ?? true) && (access?.isCurrent() ?? true);
+    if (!canReveal()) return;
 
     const sessionFileAvailable = await this.ensureSessionFileAvailable(session.fsPath);
-    if (!isRequestCurrent()) return;
+    if (!canReveal()) return;
+    if (access) {
+      const verified = await access.verify();
+      if (!canReveal()) return;
+      if (!verified) {
+        void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+        return;
+      }
+    }
     if (options.startupSelection && (!sessionFileAvailable || !options.startupSelection())) {
       void vscode.window.showInformationMessage(t("app.openSessionFailed"));
       return;
@@ -1313,6 +1333,9 @@ export class ChatPanelManager implements vscode.Disposable {
     const nextState: ChatPanelState = {
       fsPath: session.fsPath,
       ...(options.startupSelection ? { startupSelection: { session, isCurrent: startupSelectionCurrent, isDisplayed: options.startupSelection } } : {}),
+      codexThreadFileOpener: options.codexThreadAccess?.openFile ?? (isSameSession && prevState.codexThreadFileOpener
+        ? createCodexThreadFileOpener(() => this.historyService.getIndex(), getConfig) : undefined),
+      pendingCodexThreadOpen: options.codexThreadAccess ? { access: options.codexThreadAccess, isSourceCurrent: options.isRequestCurrent } : undefined,
       historySource: session.source,
       revealMessageIndex: options.revealMessageIndex,
       revealTarget: options.revealTarget,
@@ -2140,6 +2163,14 @@ export class ChatPanelManager implements vscode.Disposable {
       }
       case "openLocalFile": {
         await this.openAttachmentTargetFromPanel(panel, msg);
+        return;
+      }
+      case "openMarkdownFileLink": {
+        await this.openMarkdownFileLink(panel, msg);
+        return;
+      }
+      case "openCodexHistoryThread": {
+        await this.openCodexHistoryThread(panel, msg);
         return;
       }
       case "openAttachment": {
@@ -4440,6 +4471,7 @@ export class ChatPanelManager implements vscode.Disposable {
   ): Promise<boolean> {
     const native = state.historySource === "antigravity" || path.extname(state.fsPath).toLowerCase() === ".db";
     const startupSelection = state.startupSelection;
+    const threadOpen = state.pendingCodexThreadOpen;
     const startupNative = native && Boolean(startupSelection && this.historyService.getStartupNativeReadIndex(startupSelection.session));
     const getNativeIndex = () => {
       const current = this.historyService.getIndex();
@@ -4451,19 +4483,22 @@ export class ChatPanelManager implements vscode.Disposable {
     let nativeScope: AntigravitySourceScope | undefined;
     let scopeCaptured = false, scopeNoticeSent = false;
     const rejectRead = (): false => {
+      if (threadOpen) threadOpen.rejected = true;
       if (!scopeNoticeSent) {
         scopeNoticeSent = true;
         if (native) {
           this.revokeNativePanelCapabilities(panel);
           void postLocalizedMessage(panel.webview, "chat", { type: "nativeSourceUnavailable", i18n: this.buildI18n() });
         } else {
-          void vscode.window.showInformationMessage(t("app.openSessionFailed"));
+          void vscode.window.showInformationMessage(t(threadOpen ? "chat.codexThread.unavailable" : "app.openSessionFailed"));
         }
       }
       return false;
     };
     const isCurrent = (): boolean => {
       if (!this.isSessionDataRequestCurrent(panel, request, currentState, options) || startupSelection?.isCurrent?.() === false) return false;
+      if (threadOpen?.rejected) return false;
+      if (threadOpen && (threadOpen.isSourceCurrent?.() === false || !threadOpen.access.isCurrent())) return rejectRead();
       if (startupSelection?.isDisplayed?.() === false ||
           (checkCoreSelection && startupSelection && !this.historyService.resolveStartupSelection(startupSelection.session))) return rejectRead();
       if (native && scopeCaptured && (!nativeScope || !isAntigravitySourceScopeCurrent(nativeScope, getConfig(), getNativeIndex()))) return rejectRead();
@@ -4498,7 +4533,7 @@ export class ChatPanelManager implements vscode.Disposable {
       nativeScope = captureAntigravitySourceScope(config, index, [nativeSession]);
       scopeCaptured = true;
     }
-    const physicalPath = await resolveSessionFilePath(state.fsPath);
+    const physicalPath = state.codexThreadFileOpener ? state.fsPath : await resolveSessionFilePath(state.fsPath);
     if (!isCurrent()) return false;
     if (startupSelection && physicalPath !== startupSelection.session.fsPath) return rejectRead();
     if (physicalPath) state.fsPath = physicalPath;
@@ -4546,7 +4581,9 @@ export class ChatPanelManager implements vscode.Disposable {
       const source = inventory.find(session => session.cacheKey === normalizeCacheKey(state.fsPath))?.source
         ?? state.historySource ?? (path.basename(state.fsPath).toLowerCase().startsWith("rollout-") ? "codex" : "claude");
       const historyPlan = source === "codex"
-        ? await resolveCodexLogicalHistoryPlan(state.fsPath, inventory, { verifyLeafHeader: true, exactLeafPath: checkCoreSelection }) : undefined;
+        ? await withSessionFileOpener(state.codexThreadFileOpener, () => resolveCodexLogicalHistoryPlan(state.fsPath, inventory, {
+          verifyLeafHeader: true, exactLeafPath: checkCoreSelection || !!state.codexThreadFileOpener,
+        })) : undefined;
       if (!isCurrent()) return false;
       const buildOptions = {
         claudeSessionsRoot: config.claudeSessionsRoot,
@@ -4564,14 +4601,19 @@ export class ChatPanelManager implements vscode.Disposable {
         turnTimelineMode: config.chatTurnTimelineMode,
         sessionInventory: inventory,
         ...(historyPlan ? { historyPlan } : {}),
-        exactHistoryLeafPath: checkCoreSelection,
+        exactHistoryLeafPath: checkCoreSelection || !!state.codexThreadFileOpener,
       } as const;
       if (shouldCollectLiveActivity) {
-        const built = await buildChatSessionModelWithActivityEvidence(state.fsPath, buildOptions);
+        const built = await withSessionFileOpener(state.codexThreadFileOpener, () => buildChatSessionModelWithActivityEvidence(state.fsPath, buildOptions));
         model = built.model;
         activityEvidence = built.activityEvidence;
       } else {
-        model = await buildChatSessionModel(state.fsPath, buildOptions);
+        model = await withSessionFileOpener(state.codexThreadFileOpener, () => buildChatSessionModel(state.fsPath, buildOptions));
+      }
+      if (!isCurrent()) return false;
+      if (threadOpen && (model.meta.historySource !== "codex" || normalizeCodexHistoryId(model.meta.id) !== threadOpen.access.threadId)) return rejectRead();
+      if (state.codexThreadFileOpener && !(await verifyCodexThreadFiles(state.codexThreadFileOpener, state.fsPath))) {
+        return isCurrent() ? rejectRead() : false;
       }
       if (!isCurrent()) return false;
       if (startupSelection) {
@@ -4630,6 +4672,7 @@ export class ChatPanelManager implements vscode.Disposable {
       ...state,
       historySource,
       sessionId,
+      codexSessionId: historySource === "codex" ? normalizeCodexHistoryId(model.meta.id) : undefined,
       sessionInfoRevision: request.sequence,
       sessionCwd,
       sessionDisplayCwd,
@@ -4669,6 +4712,11 @@ export class ChatPanelManager implements vscode.Disposable {
     const finalFileStamp = checkCoreSelection ? await readStartupFileStamp(state.fsPath) : undefined;
     if (!isCurrent()) return false;
     if (checkCoreSelection && finalFileStamp !== startupFileStamp) return rejectRead();
+    if (threadOpen) {
+      const verified = await threadOpen.access.verify();
+      if (!isCurrent()) return false;
+      if (!verified) return rejectRead();
+    }
     if (options?.commitStateTransition && !options.commitStateTransition()) return false;
     if (!isCurrent()) return false;
     if (currentState && normalizeCacheKey(currentState.fsPath) !== normalizeCacheKey(nextState.fsPath)) {
@@ -4850,6 +4898,7 @@ export class ChatPanelManager implements vscode.Disposable {
       this.recoverUndeliveredPagedAgentRuns(panel);
     }
     const delivered = await delivery;
+    if (delivered && threadOpen && this.stateByPanel.get(panel) === committedState) committedState.pendingCodexThreadOpen = undefined;
     if (nativeScope && (this.stateByPanel.get(panel) !== committedState || !isAntigravitySourceScopeCurrent(nativeScope, getConfig(), getNativeIndex()))) {
       if (this.stateByPanel.get(panel) === committedState) {
         this.revokeNativePanelCapabilities(panel);
@@ -5049,12 +5098,12 @@ export class ChatPanelManager implements vscode.Disposable {
     );
 
     try {
-      const entry = await buildChatPatchEntryDetails(
+      const entry = await withSessionFileOpener(state.codexThreadFileOpener, () => buildChatPatchEntryDetails(
         state.fsPath,
         target,
         this.historyService.getIndex().historySources ?? this.historyService.getIndex().sessions,
         state.turnTimelineMode ?? getConfig().chatTurnTimelineMode,
-      );
+      ));
       if (this.stateByPanel.get(panel) !== state || !this.isNativePanelScopeCurrent(panel, state)) return;
       if (!entry) {
         await postLocalizedMessage(panel.webview, "chat", {
@@ -5378,6 +5427,50 @@ export class ChatPanelManager implements vscode.Disposable {
     if (!opened) {
       void vscode.window.showErrorMessage(t("chat.attachment.openFailed", rawFsPath));
     }
+  }
+
+  private async openMarkdownFileLink(panel: vscode.WebviewPanel, msg: any): Promise<void> {
+    const state = this.stateByPanel.get(panel);
+    if (!panel.active || !panel.visible || !this.isCurrentPanelSessionRequest(state, msg, "openMarkdownFileLink") || !this.isCurrentSessionInfoAction(panel, state, msg)) return;
+    // A long Windows path can use nine URL characters for each UTF-16 code unit.
+    const maxHrefLength = 32767 * 9 + 4096;
+    const href = typeof msg.href === "string" && msg.href.length <= maxHrefLength && !/[\u0000-\u001f\u007f]/u.test(msg.href) ? msg.href : "";
+    if (!href) return;
+    const viewRevision = this.viewStateRevisionByPanel.get(panel);
+    const isCurrent = () => panel.active && panel.visible && this.viewStateRevisionByPanel.get(panel) === viewRevision &&
+      this.isCurrentSessionInfoAction(panel, state, msg);
+    const target = await resolveLocalFileLinkTarget(href, {
+      markdownHref: true,
+      baseDirs: collectChatLocalLinkBaseDirs(state, ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath)),
+      projectPathMappings: buildChatProjectPathMappings(state),
+      claudeSessionFsPath: state.historySource === "claude" ? state.fsPath : undefined,
+    });
+    if (!isCurrent()) return;
+    const opened = target && (target.line === undefined ? await openFileWithVsCodeOpenCommand(target.fsPath) : await openLinkedFileInEditor(target, isCurrent));
+    if (!opened && isCurrent()) void vscode.window.showErrorMessage(t("chat.attachment.openFailed", href));
+  }
+
+  private async openCodexHistoryThread(panel: vscode.WebviewPanel, msg: any): Promise<void> {
+    const state = this.stateByPanel.get(panel);
+    if (!panel.active || !panel.visible || !this.isCurrentPanelSessionRequest(state, msg, "openCodexHistoryThread") || !this.isCurrentSessionInfoAction(panel, state, msg)) return;
+    const id = parseCodexThreadLink(msg.href);
+    if (!id) return;
+    const viewRevision = this.viewStateRevisionByPanel.get(panel);
+    const access = prepareCodexThreadNavigation({ fsPath: state.fsPath, sessionId: state.codexSessionId, openFile: state.codexThreadFileOpener },
+      id, () => this.historyService.getIndex(), getConfig);
+    if (!access) {
+      void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+      return;
+    }
+    if (access.target.cacheKey === normalizeCacheKey(state.fsPath)) return;
+    const isRevealCurrent = () => panel.active && panel.visible && this.viewStateRevisionByPanel.get(panel) === viewRevision;
+    const isRequestCurrent = () => this.isCurrentSessionInfoAction(panel, state, msg);
+    if (!(await access.verify())) {
+      if (isRevealCurrent() && isRequestCurrent()) void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+      return;
+    }
+    await this.openSessionPreferExisting(access.target, { fallbackKind: "session", preserveFocus: false,
+      codexThreadAccess: access, isRevealCurrent, isRequestCurrent });
   }
 
   private resolveChatPathModeState(

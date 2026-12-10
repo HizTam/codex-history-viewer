@@ -1,38 +1,43 @@
-import { URLSearchParams } from "url";
 import * as vscode from "vscode";
 import { tryReadSessionMeta } from "../sessions/sessionSummary";
+import { normalizeCodexHistoryId } from "../sessions/codexHistoryBase";
 import type { ProjectAssociationStore } from "../services/projectAssociationStore";
-import { collectLocalLinkBaseDirs, resolveLocalFileLinkTarget, tryParseLocalFileLink } from "../utils/localFileLinks";
-import type { TranscriptLiteralLineRange } from "./transcriptRenderer";
+import { collectLocalLinkBaseDirs, linkedFileSelectionFragment, resolveLocalFileLinkTarget, tryParseLocalFileLink } from "../utils/localFileLinks";
+import type { TranscriptPresentation } from "./transcriptProvider";
+import { CODEX_TRANSCRIPT_THREAD_COMMAND } from "../sessions/codexHistoryThreadLink";
+import { t } from "../i18n";
+import { withSessionFileOpener } from "../utils/sessionFileReader";
 
 const MARKDOWN_LINK_PATTERN = /\[[^\]\r\n]+\]\(([^)\r\n]+)\)/g;
 
 export class TranscriptDocumentLinkProvider implements vscode.DocumentLinkProvider {
   private readonly transcriptScheme: string;
   private readonly projectAssociationStore: ProjectAssociationStore;
-  private readonly getLiteralLineRanges: (document: vscode.TextDocument) => readonly TranscriptLiteralLineRange[] | null;
 
   constructor(
     transcriptScheme: string,
     projectAssociationStore: ProjectAssociationStore,
-    getLiteralLineRanges: (document: vscode.TextDocument) => readonly TranscriptLiteralLineRange[] | null,
+    private readonly getPresentation: (document: vscode.TextDocument) => TranscriptPresentation | undefined,
   ) {
     this.transcriptScheme = transcriptScheme;
     this.projectAssociationStore = projectAssociationStore;
-    this.getLiteralLineRanges = getLiteralLineRanges;
   }
 
   public async provideDocumentLinks(document: vscode.TextDocument): Promise<vscode.DocumentLink[]> {
     if (document.uri.scheme !== this.transcriptScheme) return [];
 
-    const sessionFsPath = getSessionFsPathFromTranscriptUri(document.uri);
-    if (!sessionFsPath) return [];
+    const presentation = this.getPresentation(document);
+    if (!presentation) return [];
+    const { fsPath: sessionFsPath, literalLineRanges = [], codexThreadFileOpener: opener, codexSessionId } = presentation;
     const version = document.version;
-    const literalLineRanges = this.getLiteralLineRanges(document);
-    if (!literalLineRanges) return [];
 
-    const meta = await tryReadSessionMeta(sessionFsPath);
-    if (document.version !== version) return [];
+    const meta = await withSessionFileOpener(opener, () => tryReadSessionMeta(sessionFsPath)).catch(error => {
+      if (opener) return undefined;
+      throw error;
+    });
+    if (document.version !== version || this.getPresentation(document) !== presentation) return [];
+    if (opener && meta === undefined) return [];
+    if (codexSessionId && (meta?.historySource !== "codex" || normalizeCodexHistoryId(meta.id) !== codexSessionId)) return [];
     const cwd = typeof meta?.cwd === "string" ? meta.cwd.trim() : "";
     const displayCwd = cwd ? (this.projectAssociationStore.getDisplayCwd(cwd) ?? cwd) : "";
     const projectPathMappings = cwd && displayCwd && cwd !== displayCwd ? [{ sourceCwd: cwd, targetCwd: displayCwd }] : [];
@@ -43,6 +48,17 @@ export class TranscriptDocumentLinkProvider implements vscode.DocumentLinkProvid
     );
 
     const links: vscode.DocumentLink[] = [];
+    if (codexSessionId) {
+      for (const [line, entries] of presentation.threadLinks) {
+        for (const entry of entries) {
+          const query = encodeURIComponent(JSON.stringify([{ sourceUri: document.uri.toString(), version, line, column: entry.start, threadId: entry.id }]));
+          const link = new vscode.DocumentLink(new vscode.Range(line, entry.start, line, entry.end),
+            vscode.Uri.from({ scheme: "command", path: CODEX_TRANSCRIPT_THREAD_COMMAND, query }));
+          link.tooltip = t("chat.codexThread.open");
+          links.push(link);
+        }
+      }
+    }
     let inFence = false;
     let literalRangeIndex = 0;
 
@@ -64,6 +80,7 @@ export class TranscriptDocumentLinkProvider implements vscode.DocumentLinkProvid
         if (!rawTarget || !tryParseLocalFileLink(rawTarget)) continue;
 
         const resolved = await resolveLocalFileLinkTarget(rawTarget, {
+          markdownHref: true,
           baseDirs,
           projectPathMappings,
           claudeSessionFsPath: meta?.historySource === "claude" ? sessionFsPath : undefined,
@@ -76,7 +93,7 @@ export class TranscriptDocumentLinkProvider implements vscode.DocumentLinkProvid
           new vscode.Position(lineNumber, start),
           new vscode.Position(lineNumber, start + match[0].length),
         );
-        const link = new vscode.DocumentLink(range, buildFileUriWithLocation(resolved));
+        const link = new vscode.DocumentLink(range, vscode.Uri.file(resolved.fsPath).with({ fragment: linkedFileSelectionFragment(resolved) }));
         const targetLabel = resolved.relocatedFrom
           ? `${resolved.relocatedFrom} -> ${resolved.fsPath}`
           : resolved.fsPath;
@@ -87,13 +104,8 @@ export class TranscriptDocumentLinkProvider implements vscode.DocumentLinkProvid
       }
     }
 
-    return links;
+    return this.getPresentation(document) === presentation ? links : [];
   }
-}
-
-function getSessionFsPathFromTranscriptUri(uri: vscode.Uri): string | null {
-  const fsPath = new URLSearchParams(uri.query).get("fsPath");
-  return fsPath && fsPath.trim() ? fsPath : null;
 }
 
 function extractMarkdownLinkDestination(rawTarget: string | undefined): string | null {
@@ -107,13 +119,4 @@ function extractMarkdownLinkDestination(rawTarget: string | undefined): string |
 
   const firstToken = text.match(/^\S+/u);
   return firstToken ? firstToken[0] : null;
-}
-
-function buildFileUriWithLocation(target: { fsPath: string; line?: number; column?: number }): vscode.Uri {
-  const uri = vscode.Uri.file(target.fsPath);
-  if (!target.line) return uri;
-
-  // Keep the line fragment when VS Code can interpret it directly.
-  const fragment = target.column ? `L${target.line},${target.column}` : `L${target.line}`;
-  return uri.with({ fragment });
 }

@@ -4,11 +4,21 @@ import type { HistoryService } from "../services/historyService";
 import type { SessionAnnotationStore } from "../services/sessionAnnotationStore";
 import type { ProjectAssociationStore } from "../services/projectAssociationStore";
 import type { SessionSummary } from "../sessions/sessionTypes";
-import { renderTranscript, type TranscriptLiteralLineRange, type TranscriptRenderResult } from "./transcriptRenderer";
+import { renderTranscript, type TranscriptRenderResult } from "./transcriptRenderer";
 import { t } from "../i18n";
 import { resolveDateTimeSettings } from "../utils/dateTimeSettings";
 import { normalizeCacheKey } from "../utils/fsUtils";
 import { buildTranscriptDocumentFileName } from "./transcriptDocumentName";
+import { createCodexThreadFileOpener, prepareCodexThreadNavigation, verifyCodexThreadFiles, type CodexThreadNavigationAccess } from "../sessions/codexHistoryThreadLink";
+import { withSessionFileOpener, type SessionFileOpener } from "../utils/sessionFileReader";
+import { getConfig } from "../settings";
+import { prepareCodexTranscriptLinks, type CodexTranscriptLink } from "./codexTranscriptLinks";
+
+export type TranscriptPresentation = TranscriptRenderResult & {
+  readonly fsPath: string;
+  readonly threadLinks: ReadonlyMap<number, readonly CodexTranscriptLink[]>;
+  readonly codexThreadFileOpener?: SessionFileOpener;
+};
 
 // TextDocumentContentProvider that exposes a JSONL session as a Markdown transcript.
 export class TranscriptContentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
@@ -20,7 +30,7 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
   private readonly onDidChangeEmitter = new vscode.EventEmitter<vscode.Uri>();
   public readonly onDidChange = this.onDidChangeEmitter.event;
 
-  private readonly cache = new Map<string, TranscriptRenderResult>();
+  private readonly cache = new Map<string, TranscriptPresentation>();
 
   constructor(
     historyService: HistoryService,
@@ -47,15 +57,41 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
 
   public async openSessionTranscript(
     session: SessionSummary,
-    options: { preview: boolean; revealMessageIndex?: number } = { preview: true },
+    options: { preview: boolean; revealMessageIndex?: number; isRequestCurrent?: () => boolean; codexThreadAccess?: CodexThreadNavigationAccess } = { preview: true },
   ): Promise<void> {
     try {
       const uri = this.resolveOpenUri(session);
-      const rendered = await this.renderSession(session);
-      this.cache.set(normalizeCacheKey(session.fsPath), rendered);
-      this.onDidChangeEmitter.fire(uri);
+      const key = normalizeCacheKey(session.fsPath);
+      const access = options.codexThreadAccess;
+      const opener = access?.openFile ?? (this.cache.get(key)?.codexThreadFileOpener
+        ? createCodexThreadFileOpener(() => this.historyService.getIndex(), getConfig) : undefined);
+      const rendered = await this.renderSession(session, opener, access?.threadId);
+      if (options.isRequestCurrent?.() === false) return;
+      const existing = this.cache.get(key);
+      const alreadyOpen = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString());
+      if (!alreadyOpen) this.cache.set(key, rendered);
 
-      const doc = await vscode.workspace.openTextDocument(uri);
+      let doc: vscode.TextDocument;
+      let accepted = false;
+      try {
+        doc = await vscode.workspace.openTextDocument(uri);
+        if (options.isRequestCurrent?.() === false) return;
+        const verified = access ? await access.verify()
+          : !opener || await verifyCodexThreadFiles(opener, session.fsPath);
+        if (!verified) {
+          if (options.isRequestCurrent?.() !== false) void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+          return;
+        }
+        if (options.isRequestCurrent?.() === false) return;
+        this.cache.set(key, rendered);
+        if (alreadyOpen) this.onDidChangeEmitter.fire(uri);
+        accepted = true;
+      } finally {
+        if (!alreadyOpen && !accepted && this.cache.get(key) === rendered) {
+          if (existing) this.cache.set(key, existing);
+          else this.cache.delete(key);
+        }
+      }
       const editor = await vscode.window.showTextDocument(doc, {
         preview: options.preview,
         preserveFocus: options.preview,
@@ -83,15 +119,43 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
     if (fsPath) this.cache.delete(normalizeCacheKey(fsPath));
   }
 
-  public getLiteralLineRanges(document: vscode.TextDocument): readonly TranscriptLiteralLineRange[] | null {
-    if (!isTranscriptDocumentUri(document.uri, this.scheme)) return null;
+  public async openCodexThreadFromDocument(request: unknown): Promise<void> {
+    if (typeof request !== "object" || request === null) return;
+    const { sourceUri, version, line, column, threadId } = request as Record<string, unknown>;
+    const document = vscode.window.activeTextEditor?.document;
+    if (!document || typeof sourceUri !== "string" || document.uri.toString() !== sourceUri || document.version !== version ||
+      typeof line !== "number" || !Number.isSafeInteger(line) || typeof column !== "number" || !Number.isSafeInteger(column) ||
+      typeof threadId !== "string") return;
+    const rendered = this.getCurrentPresentation(document);
+    const link = rendered?.threadLinks.get(line)?.find(value => value.start === column && value.id === threadId);
+    if (!rendered || !link) return;
+    const sourceKey = normalizeCacheKey(rendered.fsPath);
+    const access = prepareCodexThreadNavigation({ fsPath: rendered.fsPath, sessionId: rendered.codexSessionId, openFile: rendered.codexThreadFileOpener },
+      link.id, () => this.historyService.getIndex(), getConfig);
+    if (!access) {
+      void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+      return;
+    }
+    if (access.target.cacheKey === sourceKey) return;
+    const isRequestCurrent = () => vscode.window.activeTextEditor?.document === document && !document.isClosed && document.version === version &&
+      this.cache.get(sourceKey) === rendered;
+    if (!(await access.verify())) {
+      if (isRequestCurrent()) void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+      return;
+    }
+    if (!isRequestCurrent()) return;
+    await this.openSessionTranscript(access.target, { preview: false, isRequestCurrent, codexThreadAccess: access });
+  }
+
+  public getCurrentPresentation(document: vscode.TextDocument): TranscriptPresentation | undefined {
+    if (!isTranscriptDocumentUri(document.uri, this.scheme)) return undefined;
     const fsPath = getSessionFsPathFromUri(document.uri);
     const rendered = fsPath ? this.cache.get(normalizeCacheKey(fsPath)) : undefined;
-    if (!rendered) return null;
+    if (!rendered) return undefined;
     // VS Code can change the document's EOL convention. Refresh can also precede application of the new text.
     const text = document.getText();
-    if (text !== rendered.content && text.replace(/\r\n?/gu, "\n") !== rendered.content.replace(/\r\n?/gu, "\n")) return null;
-    return rendered.literalLineRanges ?? [];
+    if (text !== rendered.content && text.replace(/\r\n?/gu, "\n") !== rendered.content.replace(/\r\n?/gu, "\n")) return undefined;
+    return rendered;
   }
 
   public dispose(): void {
@@ -101,24 +165,29 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
 
   private async renderSession(
     session: SessionSummary,
-  ): Promise<TranscriptRenderResult> {
+    openFile?: SessionFileOpener,
+    expectedCodexThreadId?: string,
+  ): Promise<TranscriptPresentation> {
     const { timeZone } = resolveDateTimeSettings();
     const ann = this.annotationStore.get(session.fsPath);
     const displayCwd =
       typeof session.meta?.cwd === "string" ? this.projectAssociationStore.getDisplayCwd(session.meta.cwd) : null;
-    return renderTranscript(session.fsPath, {
+    const result = await withSessionFileOpener(openFile, () => renderTranscript(session.fsPath, {
       claudeSessionsRoot: session.source === "claude" ? session.storage.rootPath : undefined,
       timeZone,
       locationLabel:
         session.storage.archiveState === "archived" ? t("session.location.archived") : t("session.location.active"),
       displayCwd,
+      expectedCodexThreadId,
       annotation: {
         tags: ann?.tags ?? [],
         note: ann?.note ?? "",
       },
       sessionInventory:
         this.historyService.getIndex().historySources ?? this.historyService.getIndex().sessions,
-    });
+    }));
+    const prepared = prepareCodexTranscriptLinks(result.content, result.literalLineRanges ?? []);
+    return { ...result, fsPath: session.fsPath, content: prepared.content, threadLinks: prepared.links, codexThreadFileOpener: openFile };
   }
 
   private resolveOpenUri(session: SessionSummary): vscode.Uri {
