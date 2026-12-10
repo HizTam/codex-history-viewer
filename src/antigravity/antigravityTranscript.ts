@@ -1,10 +1,14 @@
 import { AntigravityProto, AntigravityProtoError } from "./antigravityProto";
 import { decodeAntigravityFileEdit } from "./antigravityFileEdit";
 import type { AntigravityAttachment, AntigravityFileEvidence, AntigravityIssue, AntigravityMetadata, AntigravityStep, AntigravityToolCall, AntigravityUsage } from "./antigravityTypes";
-import { ANTIGRAVITY_MAX_COLLECTION_ITEMS, ANTIGRAVITY_UUID } from "./antigravityTypes";
+import { ANTIGRAVITY_MAX_COLLECTION_ITEMS, ANTIGRAVITY_SUBAGENT_NAME_LIMIT, ANTIGRAVITY_SUBAGENT_SPEC_LIMIT, ANTIGRAVITY_SUBAGENT_STEP_TYPE, ANTIGRAVITY_UUID, isAntigravitySubagentName } from "./antigravityTypes";
 
 const SMALL_TEXT = 32768;
 const own = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key);
+const STEP_ANNOTATION_FIELDS = new Set([16, 17, 22, 26, 100]);
+const CONTENT_ANNOTATION_FIELDS = new Set([26, 27]);
+const NON_ANSWER_STEP_FIELDS = new Set([1, 3, 11, 15, 24, 25, 27, 28, 29]);
+const NON_ANSWER_ROLES = new Set(["user", "system", "developer", "tool"]);
 
 function timestamp(value: AntigravityProto | undefined): string | undefined {
   if (!value) return undefined;
@@ -81,18 +85,105 @@ function userInput(value: AntigravityProto, issues: Set<AntigravityIssue>): NonN
   return { text, attachments, queued: value.boolean(6) ?? false, clientMessageId: value.string(19, SMALL_TEXT) };
 }
 
-function planner(value: AntigravityProto): NonNullable<AntigravityStep["planner"]> {
+function structuredAnswer(value: AntigravityProto, issues: Set<AntigravityIssue>): string {
+  const fragments: string[] = [];
+  try {
+    for (const step of value.messageEntries(21)) {
+      try {
+        if (step instanceof AntigravityProtoError) throw step;
+        const status = step.message(17)?.integer(1) ?? 0;
+        if (status === 2 || status === 3) continue;
+        if (status > 1) throw new AntigravityProtoError("value");
+        const kind = singleVariant(step, STEP_ANNOTATION_FIELDS);
+        if (NON_ANSWER_STEP_FIELDS.has(kind)) continue;
+        if (kind === 2) {
+          const output = step.message(2)!;
+          if (!output.bytes(2)) appendAnswerContent(output, 1, fragments, issues);
+        } else if (kind === 12) {
+          const content = step.message(12)!;
+          const role = content.string(1, SMALL_TEXT) ?? "";
+          if (role === "model" || role === "assistant") appendAnswerContent(content, 2, fragments, issues);
+          else if (!NON_ANSWER_ROLES.has(role)) issues.add("incompletePlannerText");
+        } else {
+          issues.add("incompletePlannerText");
+        }
+      } catch (error) {
+        if (!(error instanceof AntigravityProtoError)) throw error;
+        issues.add("incompletePlannerText");
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof AntigravityProtoError)) throw error;
+    issues.add("incompletePlannerText");
+  }
+  return fragments.join("");
+}
+
+function singleVariant(value: AntigravityProto, annotations: ReadonlySet<number>): number {
+  const variants = [...value.fieldNumbers()].filter(field => !annotations.has(field));
+  if (variants.length !== 1) throw new AntigravityProtoError("value");
+  return variants[0]!;
+}
+
+function appendAnswerContent(value: AntigravityProto, field: number, fragments: string[], issues: Set<AntigravityIssue>): void {
+  for (const part of value.messageEntries(field)) {
+    try {
+      if (part instanceof AntigravityProtoError) throw part;
+      const kind = singleVariant(part, CONTENT_ANNOTATION_FIELDS);
+      if (kind === 5) continue;
+      if (kind !== 10) { issues.add("incompletePlannerText"); continue; }
+      const text = part.message(10)?.string(3);
+      if (text) fragments.push(text);
+    } catch (error) {
+      if (!(error instanceof AntigravityProtoError)) throw error;
+      issues.add("incompletePlannerText");
+    }
+  }
+}
+
+function planner(value: AntigravityProto, issues: Set<AntigravityIssue>): NonNullable<AntigravityStep["planner"]> {
   const redacted = value.boolean(5) ?? false;
   const duration = value.message(11), seconds = duration?.integer(1), nanos = duration?.integer(2);
   const thinkingDurationMs = duration ? (seconds ?? 0) * 1000 + Math.floor((nanos ?? 0) / 1000000) : undefined;
   if ((nanos ?? 0) > 999999999 || thinkingDurationMs !== undefined && !Number.isSafeInteger(thinkingDurationMs)) throw new AntigravityProtoError("value");
   return {
-    text: value.string(8) ?? value.string(1) ?? "",
+    text: value.string(8) ?? value.string(1) ?? structuredAnswer(value, issues),
     thinking: redacted ? undefined : value.string(3),
     redactedThinking: redacted, thinkingDurationMs,
     messageId: value.string(6, SMALL_TEXT), stopReason: value.integer(12),
     tools: value.messages(7).map(entry => tool(entry)!),
   };
+}
+
+function subagentLaunches(payload: AntigravityProto, issues: Set<AntigravityIssue>): readonly (string | null)[] | undefined {
+  const name = (spec: AntigravityProto | AntigravityProtoError): string | null => {
+    try {
+      if (spec instanceof AntigravityProtoError) throw spec;
+      const raw = spec.string(1, ANTIGRAVITY_SUBAGENT_NAME_LIMIT * 4);
+      if (!raw) return null;
+      if (isAntigravitySubagentName(raw)) return raw;
+    } catch (error) {
+      if (!(error instanceof AntigravityProtoError)) throw error;
+    }
+    issues.add("incompleteSubagentLaunch");
+    return null;
+  };
+  const launches: (string | null)[] = [];
+  try {
+    const value = payload.message(143)!;
+    if (!value.has(9)) return [name(value)];
+    for (const spec of value.messageEntries(9)) {
+      if (launches.length === ANTIGRAVITY_SUBAGENT_SPEC_LIMIT) {
+        issues.add("incompleteSubagentLaunch");
+        break;
+      }
+      launches.push(name(spec));
+    }
+  } catch (error) {
+    if (!(error instanceof AntigravityProtoError)) throw error;
+    issues.add("incompleteSubagentLaunch");
+  }
+  return launches.length ? launches : undefined;
 }
 
 function files(render: AntigravityProto | undefined): AntigravityFileEvidence[] {
@@ -161,15 +252,17 @@ export function decodeAntigravityStep(row: AntigravityStepRow, collectFileEdit?:
     const result: AntigravityStep = {
       ...base, createdAtIso: timestamp(metadata?.message(1)), startedAtIso: timestamp(metadata?.message(32)),
       completedAtIso: timestamp(metadata?.message(8)) ?? timestamp(metadata?.message(7)),
-      executionId: metadata?.string(12, SMALL_TEXT), tool: tool(metadata?.message(29) ?? metadata?.message(4)),
+      executionId: metadata?.string(12, SMALL_TEXT),
+      tool: row.type === ANTIGRAVITY_SUBAGENT_STEP_TYPE ? undefined : tool(metadata?.message(29) ?? metadata?.message(4)),
       usage: decodedUsage,
       input: row.type === 14 && payload?.has(19) ? userInput(payload.message(19)!, issues) : undefined,
-      planner: row.type === 15 && payload?.has(20) ? planner(payload.message(20)!) : undefined,
+      planner: row.type === 15 && payload?.has(20) ? planner(payload.message(20)!, issues) : undefined,
+      subagentLaunchNames: row.type === ANTIGRAVITY_SUBAGENT_STEP_TYPE && payload?.has(143) ? subagentLaunches(payload, issues) : undefined,
       generic: row.type === 132 && payload?.has(140) ? generic(payload.message(140)!, issues, row.renderInfo, collectFileEdit) : undefined,
       issues: [],
     };
-    if (![14, 15, 132].includes(row.type)) issues.add("unknownStep");
-    else if (!result.input && !result.planner && !result.generic) issues.add("unknownPayload");
+    if (![14, 15, 132, ANTIGRAVITY_SUBAGENT_STEP_TYPE].includes(row.type)) issues.add("unknownStep");
+    else if (!result.input && !result.planner && !result.generic && !result.subagentLaunchNames && !issues.has("incompleteSubagentLaunch")) issues.add("unknownPayload");
     return { ...result, issues: [...issues] };
   } catch (error) {
     if (!(error instanceof AntigravityProtoError)) throw error;

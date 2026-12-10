@@ -3,6 +3,7 @@ import type { ChatSessionModel } from "../chat/chatTypes";
 import { buildAttachmentSummaryLines } from "../chat/chatAttachments";
 import { formatYmdHmsInTimeZone } from "../utils/dateUtils";
 import { t } from "../i18n";
+import type { TranscriptLiteralLineRange, TranscriptRenderResult } from "./transcriptRenderer";
 
 interface NativeTranscriptOptions {
   readonly timeZone: string;
@@ -22,8 +23,9 @@ function markdownText(text: string): string {
 }
 function inlineText(text: string): string { return markdownText(text).replace(/([\\`*_[\]{}()#+.!|>~])/g, "\\$1").replace(/[\r\n]+/g, " "); }
 
-export function renderAntigravityModelTranscript(model: ChatSessionModel, options: NativeTranscriptOptions): { content: string; messageLineMap: Map<number, number> } {
+export function renderAntigravityModelTranscript(model: ChatSessionModel, options: NativeTranscriptOptions): TranscriptRenderResult {
   const chunks: string[] = [], messageLineMap = new Map<number, number>();
+  const literalLineRanges: TranscriptLiteralLineRange[] = [];
   let units = 0, lineNumber = 1, truncated = false;
   const append = (text = ""): void => {
     if (truncated) return;
@@ -59,6 +61,16 @@ export function renderAntigravityModelTranscript(model: ChatSessionModel, option
       for (const summary of buildAttachmentSummaryLines(item.attachments ?? [], { mode: "resume" })) append(markdownText(summary));
       append();
     } else if (item.type === "antigravityProgress") {
+      if (item.kind === "subagentLaunches") {
+        append(`## ${t("chat.antigravityProgress.subagentLaunches", item.launchCount ?? 0)}`); append();
+        if (item.body && !truncated) {
+          const startLine = lineNumber;
+          append(fence(item.body));
+          literalLineRanges.push([startLine, lineNumber]);
+          append();
+        }
+        continue;
+      }
       const title = item.kind === "queuedInput" ? t("chat.antigravityProgress.queuedInput") : item.kind === "redactedThinking" ? t("chat.antigravityProgress.redactedThinking") : t("chat.antigravityProgress.thinking");
       if (!item.body && item.kind === "thinking") continue;
       append(`## ${title}`); append(); if (item.body) { append(markdownText(item.body)); append(); }
@@ -86,10 +98,10 @@ export function renderAntigravityModelTranscript(model: ChatSessionModel, option
     }
   }
   if (truncated) chunks.push("\n---\n" + t("antigravity.transcript.truncated"));
-  return { content: chunks.join("\n"), messageLineMap };
+  return { content: chunks.join("\n"), messageLineMap, ...(literalLineRanges.length ? { literalLineRanges } : {}) };
 }
 
-export async function renderAntigravityTranscript(fsPath: string, options: NativeTranscriptOptions): Promise<{ content: string; messageLineMap: Map<number, number> }> {
+export async function renderAntigravityTranscript(fsPath: string, options: NativeTranscriptOptions): Promise<TranscriptRenderResult> {
   const { model } = await buildAntigravityChatModel(fsPath, { includeDetails: true, images: { enabled: false, maxSizeMB: 1, thumbnailSize: "small" } });
   return renderAntigravityModelTranscript(model, options);
 }

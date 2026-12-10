@@ -404,7 +404,7 @@ function isStandaloneCodexSessionMeta(value: unknown): boolean {
     source: payload.source,
   }) && hasValidCodexSessionGit(payload.git) &&
     payload.history_base == null && payload.forked_from_id == null && payload.parent_thread_id == null &&
-    (payload.history_mode == null ? !("ordinal" in value) || value.ordinal === 0 :
+    (payload.history_mode == null || payload.history_mode === "legacy" ? !("ordinal" in value) || value.ordinal === 0 :
       payload.history_mode === "paginated" && "ordinal" in value && value.ordinal === 0);
 }
 

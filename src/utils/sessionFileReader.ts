@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
-import { stat, rename, unlink } from "node:fs/promises";
+import { open, stat, rename, unlink, type FileHandle } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { Readable } from "node:stream";
@@ -9,6 +10,18 @@ const MAX_DECODED_BYTES = 1024 * 1024 * 1024;
 // Small compressed inputs bound each synchronous WASM call, including highly repetitive data.
 const WASM_INPUT_BYTES = 512;
 let wasmQueue: Promise<void> = Promise.resolve();
+
+export type SessionFileOpener = (fsPath: string) => Promise<FileHandle>;
+const sessionFileOpener = new AsyncLocalStorage<SessionFileOpener>();
+
+export function withSessionFileOpener<T>(opener: SessionFileOpener | undefined, read: () => Promise<T>): Promise<T> {
+  return opener ? sessionFileOpener.run(opener, read) : read();
+}
+
+export function openSessionFileForRead(fsPath: string): Promise<FileHandle> {
+  const opener = sessionFileOpener.getStore();
+  return opener ? opener(fsPath) : open(fsPath, "r");
+}
 
 interface WasmDecoder {
   compress(bytes: Uint8Array): Uint8Array;
@@ -83,7 +96,7 @@ export function uncompressedSessionPath(fsPath: string): string {
 // Resolve only the two representations of this exact history; never substitute by conversation ID.
 export async function resolveSessionFilePath(fsPath: string): Promise<string | undefined> {
   const plain = uncompressedSessionPath(fsPath);
-  const candidates = isSessionFile(fsPath) && path.basename(plain).startsWith("rollout-")
+  const candidates = !sessionFileOpener.getStore() && isSessionFile(fsPath) && path.basename(plain).startsWith("rollout-")
     ? [plain, `${plain}.zst`]
     : [fsPath];
   for (const candidate of candidates) {
@@ -103,12 +116,32 @@ export function createSessionReadStream(fsPath: string, options: SessionFileRead
   }
   if (!isCompressedSessionFile(fsPath)) {
     if (options.endByteOffset === 0) return Readable.from([]);
-    return fs.createReadStream(fsPath, {
-      encoding: "utf8",
+    return createPhysicalReadStream(fsPath, {
       ...(options.endByteOffset === undefined ? {} : { end: options.endByteOffset - 1 }),
-    });
+    }).setEncoding("utf8");
   }
   return Readable.from(readCompressedBytes(fsPath, options), { objectMode: false }).setEncoding("utf8");
+}
+
+function createPhysicalReadStream(fsPath: string, options?: { end?: number; highWaterMark?: number }): Readable {
+  const opener = sessionFileOpener.getStore();
+  if (!opener) return fs.createReadStream(fsPath, options);
+
+  // Keep reading from the verified handle, even if the name changes after it was opened.
+  async function* readOpenedFile(openFile: SessionFileOpener): AsyncGenerator<Buffer> {
+    const file = await openFile(fsPath);
+    try {
+      const input = file.createReadStream({ ...options, autoClose: false });
+      try {
+        for await (const chunk of input) yield chunk as Buffer;
+      } finally {
+        input.destroy();
+      }
+    } finally {
+      await file.close();
+    }
+  }
+  return Readable.from(readOpenedFile(opener), { objectMode: false });
 }
 
 export async function hasValidSessionUtf8(
@@ -119,7 +152,7 @@ export async function hasValidSessionUtf8(
   const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
     throwIfReadCancelled(options);
-    const input = isCompressedSessionFile(fsPath) ? readCompressedBytes(fsPath, options) : fs.createReadStream(fsPath);
+    const input = isCompressedSessionFile(fsPath) ? readCompressedBytes(fsPath, options) : createPhysicalReadStream(fsPath);
     for await (const chunk of input) {
       throwIfReadCancelled(options);
       decoder.decode(chunk as Buffer, { stream: true });
@@ -194,14 +227,14 @@ async function* readWasm(fsPath: string, options: SessionFileReadOptions): Async
   let release!: () => void;
   wasmQueue = new Promise<void>(resolve => { release = resolve; });
   await previous;
-  let input: fs.ReadStream | undefined;
+  let input: Readable | undefined;
   let decoder: WasmDecoder | undefined;
   try {
     throwIfReadCancelled(options);
     const runtime = require("../vendor/zstd.cjs") as { Zstd: { load(): Promise<WasmDecoder> } };
     decoder = await runtime.Zstd.load();
     decoder.resetDecompression();
-    input = fs.createReadStream(fsPath, { highWaterMark: 64 * 1024 });
+    input = createPhysicalReadStream(fsPath, { highWaterMark: 64 * 1024 });
     let yieldedAt = Date.now();
     for await (const value of input) {
       const chunk = value as Buffer;

@@ -3,7 +3,7 @@
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
   "icon": "resources/extension-icon.png",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "publisher": "hiztam",
   "author": "HizTam",
   "license": "MIT",
@@ -7135,7 +7135,7 @@
   },
   "overrides": {
     "mermaid": {
-      "dompurify": "3.4.17",
+      "dompurify": "3.5.1",
       "katex": "$katex"
     },
     "@azure/identity": {

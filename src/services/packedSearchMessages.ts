@@ -7,7 +7,7 @@ const REPAIR_CHECKPOINT_INTERVAL = 1024;
 const TEXT_BLOCK_BYTES = 8 * 1024 * 1024;
 const ROLES: readonly IndexedSearchRole[] = ["user", "assistant", "developer", "tool"];
 const SOURCES: readonly IndexedSearchMessage["source"][] = ["message", "toolArguments", "toolOutput"];
-const PROGRESS_KINDS: readonly IndexedSearchMessage["progressKind"][] = [undefined, "narration", "thinking", "queuedInput", "pluginNote"];
+const PROGRESS_KINDS: readonly IndexedSearchMessage["progressKind"][] = [undefined, "narration", "thinking", "queuedInput", "pluginNote", "subagentLaunches"];
 
 interface MessageExtra {
   readonly ordinal: number;

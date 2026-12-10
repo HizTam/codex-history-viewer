@@ -36,6 +36,7 @@ import {
 import { SearchTreeDataProvider } from "./tree/searchTree";
 import { promptHistorySortOrder, promptPinnedSortMode, promptViewPresentation } from "./ui/viewOptionsPicker";
 import { TranscriptContentProvider } from "./transcript/transcriptProvider";
+import { CODEX_TRANSCRIPT_THREAD_COMMAND } from "./sessions/codexHistoryThreadLink";
 import { TranscriptDocumentLinkProvider } from "./transcript/transcriptDocumentLinkProvider";
 import { renderResumeContext } from "./transcript/resumeRenderer";
 import { promoteSessionCopyToToday } from "./services/promoteService";
@@ -1338,8 +1339,10 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     vscode.workspace.registerTextDocumentContentProvider(transcriptProvider.scheme, transcriptProvider),
     vscode.languages.registerDocumentLinkProvider(
       { scheme: transcriptProvider.scheme },
-      new TranscriptDocumentLinkProvider(transcriptProvider.scheme, projectAssociationStore, document => transcriptProvider.getLiteralLineRanges(document)),
+      new TranscriptDocumentLinkProvider(transcriptProvider.scheme, projectAssociationStore,
+        document => transcriptProvider.getCurrentPresentation(document)),
     ),
+    vscode.commands.registerCommand(CODEX_TRANSCRIPT_THREAD_COMMAND, (request: unknown) => transcriptProvider.openCodexThreadFromDocument(request)),
     vscode.workspace.onDidCloseTextDocument((document) => {
       transcriptProvider.releaseDocument(document.uri);
     }),

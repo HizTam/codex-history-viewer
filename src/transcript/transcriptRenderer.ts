@@ -13,7 +13,7 @@ import { extractClaudeTerminalOutput } from "../chat/claudeTerminalOutput";
 import { normalizeWhitespace } from "../utils/textUtils";
 import { tryReadSessionMeta } from "../sessions/sessionSummary";
 import type { SessionSource, SessionSummary } from "../sessions/sessionTypes";
-import { readSessionJsonlRecords } from "../sessions/codexHistoryBase";
+import { normalizeCodexHistoryId, readSessionJsonlRecords } from "../sessions/codexHistoryBase";
 import { readCodexAnswerRestriction } from "../sessions/codexAnswerVisibility";
 import { formatYmdHmInTimeZone, formatYmdHmsInTimeZone } from "../utils/dateUtils";
 import {
@@ -55,6 +55,7 @@ export interface TranscriptRenderResult {
   content: string;
   messageLineMap: Map<number, number>;
   literalLineRanges?: readonly TranscriptLiteralLineRange[];
+  codexSessionId?: string;
 }
 
 // Reads session JSONL and renders the session transcript as Markdown.
@@ -66,6 +67,7 @@ export async function renderTranscript(
     annotation?: { tags?: readonly string[]; note?: string };
     locationLabel?: string;
     displayCwd?: string | null;
+    expectedCodexThreadId?: string;
     sessionInventory?: readonly SessionSummary[];
   },
 ): Promise<TranscriptRenderResult> {
@@ -76,6 +78,10 @@ export async function renderTranscript(
   const messageLineMap = new Map<number, number>();
 
   const meta = await tryReadSessionMeta(fsPath);
+  if (options.expectedCodexThreadId !== undefined &&
+      (meta?.historySource !== "codex" || normalizeCodexHistoryId(meta.id) !== options.expectedCodexThreadId)) {
+    throw new Error("The Codex conversation does not match the link target.");
+  }
   const historySource = detectHistorySource(meta?.historySource, fsPath);
   const pastedPromptResolver = historySource === "claude" ? await createClaudePastedPromptResolver(fsPath) : undefined;
 
@@ -190,7 +196,8 @@ export async function renderTranscript(
     renderedLine += 1;
     for (let offset = normalizedChunk.indexOf("\n"); offset >= 0; offset = normalizedChunk.indexOf("\n", offset + 1)) renderedLine += 1;
   }
-  return { content: visibleLines.join("\n"), messageLineMap, ...(literalLineRanges.length ? { literalLineRanges } : {}) };
+  return { content: visibleLines.join("\n"), messageLineMap, ...(literalLineRanges.length ? { literalLineRanges } : {}),
+    ...(historySource === "codex" ? { codexSessionId: normalizeCodexHistoryId(meta?.id) } : {}) };
 }
 
 function appendClaudeTranscriptNotice(

@@ -47,7 +47,7 @@ export type ChatTimelineItem =
   | ChatPatchGroupItem
   | ChatNoteItem;
 
-export type ChatTurnStatus = "incomplete" | "completed" | "interrupted" | "rolledBack" | "unknown";
+export type ChatTurnStatus = "incomplete" | "completed" | "failed" | "interrupted" | "rolledBack" | "unknown";
 export type ChatTurnDisplayStatus = "running" | ChatTurnStatus;
 
 export interface ChatCreditBalance {
@@ -351,10 +351,11 @@ export interface ChatClaudeQueuedInputItem {
 export interface ChatAntigravityProgressItem {
   type: "antigravityProgress";
   source: "antigravity";
-  kind: "thinking" | "redactedThinking" | "queuedInput";
+  kind: "thinking" | "redactedThinking" | "queuedInput" | "subagentLaunches";
   progressId: string;
   body: string;
   durationMs?: number;
+  launchCount?: number;
   timestampIso?: string;
   turnId?: string;
   bookmarkKey?: string;

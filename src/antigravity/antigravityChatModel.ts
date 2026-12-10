@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { isRecord } from "../storage/sqliteRuntime";
-import type { ChatAntigravityTurnFileChanges, ChatAntigravityTurnFileDiff, ChatAttachment, ChatMessageItem, ChatPatchEntry, ChatPatchGroupItem, ChatSessionModel, ChatTimelineItem, ChatToolItem, ChatTurnSummary, ChatUsageItem } from "../chat/chatTypes";
+import type { ChatAntigravityProgressItem, ChatAntigravityTurnFileChanges, ChatAntigravityTurnFileDiff, ChatAttachment, ChatMessageItem, ChatPatchEntry, ChatPatchGroupItem, ChatSessionModel, ChatTimelineItem, ChatToolItem, ChatTurnSummary, ChatUsageItem } from "../chat/chatTypes";
 import type { ChatSessionModelBuildOptions, ChatSessionModelWithActivityEvidence } from "../chat/chatModelBuilder";
 import { createChatSourceActivityEvidence, isLiveActivityFresh, LIVE_RUNNING_STALE_MS } from "../chat/liveActivity";
 import { t } from "../i18n";
@@ -10,6 +10,7 @@ import { antigravitySessionIdentity, antigravityWorkspacePath } from "./antigrav
 import { antigravityNativeKey, setAntigravityTargetFingerprint } from "./antigravityIdentity";
 import type { AntigravitySessionData } from "./antigravityReaderTypes";
 import type { AntigravityAttachment, AntigravityFileEdit, AntigravityIssue, AntigravityStep, AntigravityToolCall } from "./antigravityTypes";
+import { ANTIGRAVITY_SUBAGENT_SESSION_LIMIT, ANTIGRAVITY_SUBAGENT_STEP_TYPE } from "./antigravityTypes";
 import { normalizeAntigravityEditPath } from "./antigravityFileEdit";
 import { compareAntigravityTurnText, composeAntigravityEditText } from "./antigravityTurnDiff";
 
@@ -21,6 +22,7 @@ interface ToolOperation {
   readonly duplicate: boolean;
 }
 export interface AntigravityChatProjection extends ChatSessionModelWithActivityEvidence {
+  readonly incompleteCompletedTurnCount: boolean;
   readonly digest: string;
   readonly issues: readonly AntigravityIssue[];
   readonly usagePartial: boolean;
@@ -313,12 +315,22 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
     else missingEditCoverage = true;
   };
   const showTurns = options.turnTimelineMode !== undefined && options.turnTimelineMode !== "off";
+  const uncertainCompletedTurns = new Set<NativeTurn>();
+  const seenExecutions = new Set<string>(), reusedExecutions = new Set<string>();
+  for (const step of data.steps) {
+    if (!step.executionId || !step.input || step.input.queued || !step.input.text && !step.input.attachments.length) continue;
+    if (seenExecutions.has(step.executionId)) reusedExecutions.add(step.executionId);
+    else seenExecutions.add(step.executionId);
+  }
+  let launchGroup: (ChatAntigravityProgressItem & { launchCount: number }) | undefined;
+  let groupedLaunchTurn: NativeTurn | undefined, lastLaunchIndex = -1, remainingLaunches = ANTIGRAVITY_SUBAGENT_SESSION_LIMIT;
   const hasExecutions = data.steps.some(step => Boolean(step.executionId));
   let current: NativeTurn | undefined, messageIndex = 0;
   const nativeKey = (step: AntigravityStep, kind: string): string => antigravityNativeKey(data.metadata.conversationId, data.metadata.trajectoryId, step.index, kind);
   const add = (item: ChatTimelineItem, step: AntigravityStep, kind: Parameters<typeof setAntigravityTargetFingerprint>[1], key: string, semantic: unknown, turn?: NativeTurn, partial = false): void => {
     if (showTurns && turn && item.type !== "note") (item as { turnId?: string }).turnId = turn.summary.id;
-    setAntigravityTargetFingerprint(item, kind, key, semantic, partial || step.issues.length > 0);
+    if (semantic !== undefined) setAntigravityTargetFingerprint(item, kind, key, semantic,
+      partial || step.issues.some(issue => issue !== "incompletePlannerText" && issue !== "incompleteSubagentLaunch"));
     items.push(item); turn?.items.push(item);
   };
   for (const step of data.steps) {
@@ -353,9 +365,13 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
         if ([6, 12].includes(step.status) || step.planner?.stopReason === 16) {
           turn.summary.status = "interrupted"; turn.summary.completedAtIso = step.completedAtIso; turn.terminal = true; turn.active = false;
           turn.summary.runningActivityAtIso = undefined;
-        } else if (step.planner?.text && step.planner.tools.length === 0 && step.planner.stopReason === 2 && step.status === 3 && !turn.terminal) {
-          turn.summary.status = "completed"; turn.summary.completedAtIso = step.completedAtIso; turn.terminal = true; turn.active = false;
-          turn.summary.runningActivityAtIso = undefined;
+        } else if (step.planner && step.planner.tools.length === 0 && step.planner.stopReason === 2 && step.status === 3 && !turn.terminal) {
+          if (step.planner.text) {
+            turn.summary.status = "completed"; turn.summary.completedAtIso = step.completedAtIso; turn.terminal = true; turn.active = false;
+            turn.summary.runningActivityAtIso = undefined;
+          } else if (step.issues.includes("incompletePlannerText")) {
+            uncertainCompletedTurns.add(turn);
+          }
         } else if (step.planner?.stopReason !== undefined && ![0, 1, 2, 10].includes(step.planner.stopReason) && !turn.terminal) turn.summary.status = "unknown";
       }
     }
@@ -375,7 +391,25 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
         const kind = planner.redactedThinking ? "redactedThinking" : "thinking", key = nativeKey(step, kind);
         add({ type: "antigravityProgress", source: "antigravity", kind, progressId: `ag-${key.slice(0, 32)}`, body: planner.thinking ?? "", durationMs: planner.thinkingDurationMs, timestampIso: timestamp }, step, "note", key, [kind, planner.thinking ?? ""], turn);
       }
-      if (planner.text) add({ type: "message", role: "assistant", messageIndex: ++messageIndex, timestampIso: timestamp, text: planner.text, model: step.usage?.model, isContext: false }, step, "message", nativeKey(step, "assistant"), planner.text, turn);
+      if (planner.text) add({ type: "message", role: "assistant", messageIndex: ++messageIndex, timestampIso: timestamp, text: planner.text, model: step.usage?.model, isContext: false }, step, "message", nativeKey(step, "assistant"), planner.text, turn, step.issues.includes("incompletePlannerText"));
+    }
+    const canJoinLaunches = turn && turn === current && !turn.terminal && step.executionId && !reusedExecutions.has(step.executionId) && !step.issues.length;
+    if (!canJoinLaunches || turn !== groupedLaunchTurn || step.index !== lastLaunchIndex + 1 || !step.subagentLaunchNames) launchGroup = undefined;
+    if (step.subagentLaunchNames) {
+      for (const [position, name] of step.subagentLaunchNames.entries()) {
+        if (remainingLaunches <= 0) { issues.add("incompleteSubagentLaunch"); break; }
+        remainingLaunches--;
+        if (!launchGroup || launchGroup.launchCount === 32) {
+          const key = nativeKey(step, `subagentLaunches:${position}`);
+          launchGroup = { type: "antigravityProgress", source: "antigravity", kind: "subagentLaunches", progressId: `ag-${key.slice(0, 32)}`,
+            body: "", launchCount: 0, timestampIso: timestamp };
+          add(launchGroup, step, "note", key, name ?? undefined, turn);
+        }
+        launchGroup.launchCount++;
+        if (name) launchGroup.body += (launchGroup.body ? "\n" : "") + name;
+      }
+      groupedLaunchTurn = canJoinLaunches ? turn : undefined;
+      lastLaunchIndex = step.index;
     }
     for (const [position, call] of (step.fallbackTools ?? []).entries()) {
       if (showTurnChanges && (call.name === "edit_file" || call.name === "write_file")) markIncomplete(turn);
@@ -424,7 +458,8 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
       const item: ChatUsageItem = { type: "usage", messageIndex, timestampIso: timestamp, model: usage.model ?? (usage.modelNumber !== undefined ? `#${usage.modelNumber}` : undefined),
         usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cacheReadInputTokens: usage.cacheReadTokens, cacheCreationInputTokens: usage.cacheWriteTokens, reasoningOutputTokens: usage.thinkingOutputTokens } };
       // Keep native per-record fields. The turn summary derives a lower bound from input and output.
-      add(item, step, "usage", nativeKey(step, "usage"), [usage.model, usage.modelNumber, usage.providerNumber, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, usage.thinkingOutputTokens, usage.responseOutputTokens], turn);
+      // A launch row used to be an unknown step. Preserve the old usage bookmark fingerprint.
+      add(item, step, "usage", nativeKey(step, "usage"), [usage.model, usage.modelNumber, usage.providerNumber, usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens, usage.thinkingOutputTokens, usage.responseOutputTokens], turn, step.type === ANTIGRAVITY_SUBAGENT_STEP_TYPE);
     }
   }
   if (issues.size) {
@@ -487,7 +522,8 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
     turns: showTurns ? turns.map(turn => turn.summary) : undefined,
     activeTurnId: showTurns && turns.at(-1) && !turns.at(-1)!.terminal ? turns.at(-1)!.summary.id : undefined,
     latestTurnId: showTurns ? turns.at(-1)?.summary.id : undefined };
-  return { model, activityEvidence: evidence, digest: data.digest, issues: [...issues], usagePartial };
+  return { model, activityEvidence: evidence, digest: data.digest, issues: [...issues], usagePartial,
+    incompleteCompletedTurnCount: [...uncertainCompletedTurns].some(turn => !turn.terminal) };
 }
 
 export async function buildAntigravityChatModel(fsPath: string, options: ChatSessionModelBuildOptions = {}): Promise<AntigravityChatProjection> {

@@ -254,6 +254,10 @@ Opening multiple sessions requires confirmation and opens at most the first 10 u
 | Clear Custom Title | `codexHistoryViewer.clearCustomTitle` | Removes the extension-local custom title from the selected session. |
 | Edit Session Tags/Note... | `codexHistoryViewer.editSessionAnnotation` | Edits tags and note annotations for the selected sessions. Multi-session direct editing applies the same tags and note to every target. |
 
+### Transcript links
+
+In the Session Viewer or Markdown transcript for a local Codex session, follow an inline link such as `[Related session](codex://threads/<UUID>)` to open the matching conversation in a separate tab. A file link such as `file.ts:25-27` or `file.ts#L25-L27` selects lines 25 through 27.
+
 ## Handoff Actions
 
 Handoff context-menu actions are shown only when `codexHistoryViewer.handoff.enabled` is enabled. `Delete Handoff Files` remains available from the Control view even when handoff context-menu actions are hidden.

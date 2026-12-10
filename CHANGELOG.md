@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.0.3] - 2026-12-10
+
+### Added
+
+- Open the matching local Codex conversation in a separate tab from an inline `codex://threads/<UUID>` link. This works in the Session Viewer and **Open Session as Markdown**.
+- Select a range of lines from a file link in the Session Viewer or **Open Session as Markdown**. Both `file.ts:25-27` and `file.ts#L25-L27` select through the end of the last line.
+
+### Fixed
+
+- Fixed the metadata-only filter leaving eligible Codex sessions visible when their history mode was explicitly set to `legacy`. ([#28](https://github.com/HizTam/codex-history-viewer/issues/28))
+- Failed Codex turns now appear as **Failed** in the Session Viewer. History Insights excludes them from completed and interrupted turn counts.
+- Fixed an issue where an Antigravity conversation without a workspace could cause the history inventory to be marked unverified and prevent other conversations from appearing. ([#29](https://github.com/HizTam/codex-history-viewer/issues/29))
+
+### Security
+
+- Updated the DOMPurify sanitizer bundled with Mermaid to **3.5.1** to address two vulnerabilities involving reparsing sanitized HTML. ([CVE-2026-140391](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q), [CVE-2026-144292](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j))
+- Updated the development and build toolchain to **Node.js 24.24.0 LTS** to include the December 2026 security fixes. [Node.js release notes](https://nodejs.org/en/blog/release/v24.24.0)
+
+The first History load or search after updating may take longer while caches are rebuilt automatically.
+
 ## [3.0.2] - 2026-12-02
 
 ### Added

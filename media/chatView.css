@@ -10,6 +10,9 @@
 .antigravityProgressBody {
   overflow-wrap: anywhere;
 }
+.antigravitySubagentNames {
+  white-space: pre-wrap;
+}
 .claudeThinking > summary,
 .antigravityThinking > summary {
   cursor: pointer;
@@ -1432,6 +1435,11 @@ body.turnTimelineEnabled #timeline {
   --chv-turn-rail: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 74%, var(--chv-border) 26%);
 }
 
+.turnMarker-failed,
+.turnBlock-failed {
+  --chv-turn-rail: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 74%, var(--chv-border) 26%);
+}
+
 .turnMarker-incomplete,
 .turnMarker-unknown,
 .turnBlock-incomplete,
@@ -1455,6 +1463,11 @@ body.turnTimelineEnabled #timeline {
 .turnMarkerBadge-rolledBack {
   border-color: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 62%, var(--chv-border) 38%);
   background: color-mix(in srgb, var(--vscode-charts-yellow, #cca700) 14%, transparent);
+}
+
+.turnMarkerBadge-failed {
+  border-color: var(--vscode-errorForeground, #f14c4c);
+  background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 14%, transparent);
 }
 
 .turnMarkerBadge-incomplete,

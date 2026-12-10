@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "files": {
-    "l10n/bundle.l10n.ja.json": "aa03291a13c059ae80b4f2f4ee5d63f4ab9c8db2f2a49991601ca153e0e0fd1a",
+    "l10n/bundle.l10n.ja.json": "d924fc346a6810e5b927b8254f0d2ed138e7e8962bc356f9708e25e5f6606603",
     "package.nls.ja.json": "5eaa9e42f8921663ffb2551ba725dfca6e55df33f6f0bf5c9815cf12743ca881",
-    "l10n/bundle.l10n.json": "052871c9d736e674ae4556294d2dfef6df3276caa4608a4cd5bd875ae2cbc17e",
+    "l10n/bundle.l10n.json": "6c0917f4da7d83143cd6279545a3b9c48542fa8dcb873e2ebbeb3c21842f0d84",
     "package.nls.en.json": "570f3f7f7fa3338ea05f37201c6f51e2101db74c76e47ed9a59ff5fc57830bf9",
     "package.nls.json": "570f3f7f7fa3338ea05f37201c6f51e2101db74c76e47ed9a59ff5fc57830bf9",
-    "src/generated/localeCatalog.ts": "f078f1156f1b67f25a140502d96c95d460da23fb1b481baf3cc0f5d7baabac8d",
-    "src/generated/defaultRuntimeMessages.ts": "af89e29fe85daa38b36df78a01420c107e04536114f2c7537eec75e7d72e86e8",
+    "src/generated/localeCatalog.ts": "d43fe6371fc5767216ded29af256ce9d6146d76dd1ca92cb119ee1351446900e",
+    "src/generated/defaultRuntimeMessages.ts": "a5549ad6719e6ec24bc124d5d706342a2d5a8a02d87c736c525eba25d070b3c9",
     "src/generated/uiCommandAliases.ts": "6a5773e47519477a533793f2e68f9aa44f43d55b567e8656db486f66de341409",
-    "src/generated/webviewI18n.ts": "8f27e350e0b46c205e163986e43e1afb5524be0c2a47019ef4220177b9405932",
-    "media/generated/localization.js": "74a2db778b9bbd65887f6987c2e290110856d9602c41fdc59d25d2d8a3436d38"
+    "src/generated/webviewI18n.ts": "a6be86d1ae84da0cb7ef65328a5e5343eb16a351c5a5b29bca86224889bd3310",
+    "media/generated/localization.js": "d366fa46197a7d7e8b99267ac178bce29e3a99662b0166ec513b45ceb61d6b07"
   },
   "packageHash": "2c2f76801a39422e0b74629b0ae74fa4e66ba2f065979470e46ac30cdbe8451a"
 }

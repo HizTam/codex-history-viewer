@@ -1102,6 +1102,11 @@ function indexCodexEventRecord(
   if (obj?.type !== "event_msg") return false;
 
   const payloadType = typeof obj?.payload?.type === "string" ? obj.payload.type : "";
+  if (turnState && (payloadType === "task_started" || payloadType === "task_complete" || payloadType === "turn_aborted" || payloadType === "thread_rolled_back")) {
+    const turnId = payloadType === "turn_aborted" ? resolveCodexTurnIdForItem(obj, turnState) : readCodexRecordTurnId(obj) ?? turnState.activeTurnId;
+    const turn = turnId ? turnState.entries.get(turnId) : undefined;
+    if (compareIsoTimestamps(readTimestampIso(obj), turn?.restartStartedAtIso) === -1) return true;
+  }
   const payloadPhase = typeof obj?.payload?.phase === "string" ? obj.payload.phase : "";
   const restricted = readCodexAnswerRestriction(obj);
   const restrictedQuestion = restricted?.kind === "event" ? restricted.asyncQuestion : undefined;
@@ -1257,9 +1262,13 @@ function indexCodexEventRecord(
   if (payloadType === "task_complete") {
     const explicitTurnId = readCodexRecordTurnId(obj);
     const turnId = explicitTurnId ?? turnState?.activeTurnId;
+    const error: unknown = obj.payload?.error;
+    const failed = typeof error === "object" && error !== null && !Array.isArray(error) &&
+      "message" in error && typeof error.message === "string" && error.message.trim().length > 0;
     const completionResult = markCodexTurnCompleted(turnState, turnId, readTimestampIso(obj), {
       lineIndex,
       recordPending: !!explicitTurnId,
+      status: failed ? "failed" : "completed",
     });
     if (!turnId) {
       flushPendingPatchGroups(items, pendingPatchGroups, turnState);
@@ -1662,6 +1671,7 @@ interface TurnBuildEntry {
   terminalAtIso?: string;
   terminalLineIndex?: number;
   updatedAtIso?: string;
+  restartStartedAtIso?: string;
 }
 
 interface PendingTurnTerminalStatus {
@@ -2035,8 +2045,9 @@ function setTurnUpdatedAt(entry: TurnBuildEntry, timestampIso: string | undefine
 }
 
 function getTurnTerminalStatusPriority(status: ChatTurnStatus | undefined): number {
-  if (status === "rolledBack") return 3;
-  if (status === "interrupted") return 2;
+  if (status === "rolledBack") return 4;
+  if (status === "interrupted") return 3;
+  if (status === "failed") return 2;
   if (status === "completed") return 1;
   return 0;
 }
@@ -2047,21 +2058,11 @@ function applyTurnTerminalStatus(
   timestampIso: string | undefined,
   lineIndex?: number,
 ): void {
-  if (status === "completed") {
-    if (entry.status !== "rolledBack" && entry.status !== "interrupted") {
-      entry.status = "completed";
-      if (!entry.completedAtIso) entry.completedAtIso = timestampIso;
-      entry.terminalAtIso = maxIsoTimestamp(entry.terminalAtIso, timestampIso);
-      setTurnTerminalLineIndex(entry, lineIndex);
-    }
-  } else if (status === "interrupted") {
-    if (entry.status !== "rolledBack") {
-      entry.status = "interrupted";
-      entry.terminalAtIso = maxIsoTimestamp(entry.terminalAtIso, timestampIso);
-      setTurnTerminalLineIndex(entry, lineIndex);
-    }
-  } else if (status === "rolledBack") {
-    entry.status = "rolledBack";
+  const priority = getTurnTerminalStatusPriority(status);
+  if (priority > 0 && priority >= getTurnTerminalStatusPriority(entry.status)) {
+    if (status === "failed" && entry.status !== "failed") entry.completedAtIso = timestampIso;
+    else if ((status === "completed" || status === "failed") && !entry.completedAtIso) entry.completedAtIso = timestampIso;
+    entry.status = status;
     entry.terminalAtIso = maxIsoTimestamp(entry.terminalAtIso, timestampIso);
     setTurnTerminalLineIndex(entry, lineIndex);
   }
@@ -2073,15 +2074,11 @@ function applyTurnSummaryTerminalStatus(
   status: ChatTurnStatus,
   timestampIso: string | undefined,
 ): void {
-  if (status === "completed") {
-    if (summary.status !== "rolledBack" && summary.status !== "interrupted") {
-      summary.status = "completed";
-      if (!summary.completedAtIso) summary.completedAtIso = timestampIso;
-    }
-  } else if (status === "interrupted") {
-    if (summary.status !== "rolledBack") summary.status = "interrupted";
-  } else if (status === "rolledBack") {
-    summary.status = "rolledBack";
+  const priority = getTurnTerminalStatusPriority(status);
+  if (priority > 0 && priority >= getTurnTerminalStatusPriority(summary.status)) {
+    if (status === "failed" && summary.status !== "failed") summary.completedAtIso = timestampIso;
+    else if ((status === "completed" || status === "failed") && !summary.completedAtIso) summary.completedAtIso = timestampIso;
+    summary.status = status;
   }
   if (timestampIso) summary.updatedAtIso = maxIsoTimestamp(summary.updatedAtIso, timestampIso);
 }
@@ -2139,7 +2136,9 @@ function startCodexTurn(
   }
   const entry = ensureCodexTurn(state, turnId, "incomplete");
   if (!entry) return;
-  const isTerminal = entry.status === "completed" || entry.status === "interrupted" || entry.status === "rolledBack";
+  const pending = state.terminalStatusByTurnId.get(entry.id);
+  if (pending?.status === "failed") applyPendingTurnTerminalStatus(state, entry);
+  const isTerminal = getTurnTerminalStatusPriority(entry.status) > 0;
   const terminalReferenceIso = entry.terminalAtIso ?? entry.completedAtIso ?? entry.updatedAtIso ?? entry.startedAtIso;
   const timestampComparison = compareIsoTimestamps(timestampIso, terminalReferenceIso);
   const canRestart =
@@ -2151,6 +2150,9 @@ function startCodexTurn(
     return;
   }
 
+  if (isTerminal || compareIsoTimestamps(timestampIso, pending?.timestampIso) === 1) {
+    entry.restartStartedAtIso = maxIsoTimestamp(entry.restartStartedAtIso, timestampIso);
+  }
   entry.status = "incomplete";
   entry.startedAtIso = timestampIso ?? entry.startedAtIso;
   setTurnStartedLineIndex(entry, lineIndex);
@@ -2178,14 +2180,15 @@ function markCodexTurnCompleted(
   state: TurnBuildState | undefined,
   turnId: string | undefined,
   timestampIso: string | undefined,
-  options: { lineIndex?: number; recordPending?: boolean } = {},
+  options: { lineIndex?: number; recordPending?: boolean; status?: "completed" | "failed" } = {},
 ): TurnTerminalUpdateResult {
   if (!state) return "ignoredNoTurnId";
   if (!turnId) return "ignoredNoTurnId";
+  const status = options.status ?? "completed";
   const entry = state.entries.get(turnId);
   if (!entry) {
     if (options.recordPending === true) {
-      recordPendingTurnTerminalStatus(state, turnId, "completed", timestampIso, options.lineIndex);
+      recordPendingTurnTerminalStatus(state, turnId, status, timestampIso, options.lineIndex);
       setCompletedLatestFallbackBlock(state, turnId, timestampIso, options.lineIndex);
       if (state.activeTurnId === turnId) state.activeTurnId = undefined;
       return "pending";
@@ -2193,7 +2196,7 @@ function markCodexTurnCompleted(
     if (state.activeTurnId === turnId) state.activeTurnId = undefined;
     return "ignoredUnknown";
   }
-  applyTurnTerminalStatus(entry, "completed", timestampIso, options.lineIndex);
+  applyTurnTerminalStatus(entry, status, timestampIso, options.lineIndex);
   if (state.activeTurnId === entry.id) state.activeTurnId = undefined;
   state.latestTurnId = entry.id;
   clearCompletedLatestFallbackBlock(state);

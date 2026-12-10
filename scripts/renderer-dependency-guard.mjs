@@ -7,7 +7,7 @@ import { mermaidYamlDependencyWatchFiles } from "./mermaid-yaml-dependency.mjs";
 const versions = Object.freeze({
   "markdown-it": "14.3.3",
   mermaid: "11.17.2",
-  dompurify: "3.4.17",
+  dompurify: "3.5.1",
   katex: "0.18.9",
   "@azure/msal-node": "7.1.1",
   "@azure/msal-common": "16.14.3",

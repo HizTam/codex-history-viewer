@@ -1007,16 +1007,22 @@
     if (!anchor) return;
 
     const href = String(anchor.getAttribute("href") || "").trim();
-    const localTarget = tryParseLocalFileLink(href);
-    if (!localTarget) return;
+    const thread = anchor.dataset.codexHistoryThread;
+    if (thread) {
+      event.preventDefault();
+      event.stopPropagation();
+      vscode.postMessage({ type: "openCodexHistoryThread", href: thread, fsPath: model?.fsPath, revision: sessionInfoSnapshot?.revision });
+      return;
+    }
+    if (!tryParseLocalFileLink(href)) return;
 
     event.preventDefault();
     event.stopPropagation();
     vscode.postMessage({
-      type: "openLocalFile",
-      fsPath: localTarget.fsPath,
-      line: localTarget.line,
-      column: localTarget.column,
+      type: "openMarkdownFileLink",
+      href,
+      fsPath: model?.fsPath,
+      revision: sessionInfoSnapshot?.revision,
     });
   });
 
@@ -9762,14 +9768,16 @@
         pendingThinkingMs = null;
         pendingThinkingTurnId = "";
       }
-      if (item.type === "claudeProgress" || item.type === "antigravityProgress" && item.kind !== "queuedInput") {
+      const hasThinkingDuration = item.type === "claudeProgress" || item.type === "antigravityProgress" &&
+        (item.kind === "thinking" || item.kind === "redactedThinking");
+      if (hasThinkingDuration) {
         pendingThinkingMs = addClaudeThinkingDuration(pendingThinkingMs, item.durationMs);
         if (thinkingTurnId) pendingThinkingTurnId = thinkingTurnId;
       }
       const rendered = renderItem(item, itemIndex);
       if (rendered) {
         const records = recordsByIndex.get(itemIndex);
-        if (!records && pendingThinkingMs !== null && (item.type === "claudeProgress" || item.type === "antigravityProgress" && item.kind !== "queuedInput" ||
+        if (!records && pendingThinkingMs !== null && (hasThinkingDuration ||
             (item.type === "message" && item.role === "assistant") || item.type === "tool" || item.type === "patchGroup")) {
           appendClaudeThinkingDuration(rendered, pendingThinkingMs);
           pendingThinkingMs = null;
@@ -10410,11 +10418,11 @@
   }
 
   function isTerminalTurnEndStatus(status) {
-    return status === "completed" || status === "interrupted" || status === "rolledBack";
+    return status === "completed" || status === "failed" || status === "interrupted" || status === "rolledBack";
   }
 
   function normalizeTurnDisplayStatus(value) {
-    if (value === "running" || value === "completed" || value === "interrupted" || value === "rolledBack") return value;
+    if (value === "running" || isTerminalTurnEndStatus(value)) return value;
     if (value === "incomplete" || value === "unknown") return value;
     return "unknown";
   }
@@ -10422,6 +10430,7 @@
   function getTurnStatusLabel(status) {
     if (status === "running") return getSafeUiText(i18n.turnRunning, localization.defaults.turnRunning);
     if (status === "completed") return getSafeUiText(i18n.turnCompleted, localization.defaults.turnCompleted);
+    if (status === "failed") return getSafeUiText(i18n.turnFailed, localization.defaults.turnFailed);
     if (status === "interrupted") return getSafeUiText(i18n.turnInterrupted, localization.defaults.turnInterrupted);
     if (status === "rolledBack") return getSafeUiText(i18n.turnRolledBack, localization.defaults.turnRolledBack);
     if (status === "incomplete") return getSafeUiText(i18n.turnIncomplete, localization.defaults.turnIncomplete);
@@ -12255,6 +12264,7 @@
   }
 
   function getAntigravityProgressTitle(item) {
+    if (item.kind === "subagentLaunches") return formatTemplate(i18n.antigravitySubagentLaunches || localization.defaults.antigravitySubagentLaunches, item.launchCount);
     return item.kind === "queuedInput" ? i18n.antigravityProgressQueued
       : item.kind === "redactedThinking" ? i18n.antigravityProgressRedacted : i18n.antigravityProgressThinking;
   }
@@ -12271,9 +12281,12 @@
   }
 
   function renderAntigravityProgress(item, cardKey, itemIndex) {
+    const subagents = item.kind === "subagentLaunches";
     if (!normalizeAntigravityProgressId(item.progressId) || typeof item.body !== "string"
-      || !["thinking", "redactedThinking", "queuedInput"].includes(item.kind)
-      || item.kind !== "redactedThinking" && !item.body.trim()) return null;
+      || !["thinking", "redactedThinking", "queuedInput", "subagentLaunches"].includes(item.kind)
+      || subagents && (!Number.isSafeInteger(item.launchCount) || item.launchCount < 1 || item.launchCount > 32)
+      || !subagents && item.kind !== "redactedThinking" && !item.body.trim()) return null;
+    const collapsible = item.kind === "thinking" || subagents && Boolean(item.body);
     const role = item.kind === "queuedInput" ? "user" : "assistant";
     const row = el("div", { className: `row ${role} antigravityProgress` });
     const card = el("div", { className: `bubble ${role} antigravityProgressCard`, role: "group" });
@@ -12282,7 +12295,7 @@
     card.setAttribute("aria-label", title); applyTimelineCardWidthState(card, cardKey); applyBookmarkMetadata(card, item);
     const header = el("div", { className: "metaLine" }), tags = el("div", { className: "metaTags" });
     tags.dataset.pageSearchIgnore = "true";
-    if (item.kind !== "thinking") tags.appendChild(el("span", { className: "tag", textContent: title }));
+    if (!collapsible) tags.appendChild(el("span", { className: "tag", textContent: title }));
     if (item.timestampIso) tags.appendChild(el("span", { className: "tag", textContent: formatIsoYmdHms(item.timestampIso) }));
     header.appendChild(tags);
     const actions = el("div", { className: "cardHeaderActions" }); appendBookmarkButton(actions, item);
@@ -12294,9 +12307,10 @@
     actions.appendChild(createTimelineCardWidthButton(cardKey, card)); header.appendChild(actions); card.appendChild(header);
     const body = el("div", { className: "messageBodyContent antigravityProgressBody" });
     // Queued input is plain text; only verified visible thinking uses the standard safe Markdown renderer.
-    if (role === "user") body.textContent = item.body;
+    if (subagents) { body.classList.add("antigravitySubagentNames"); body.textContent = item.body; }
+    else if (role === "user") body.textContent = item.body;
     else if (item.body) { body.classList.add("markdown"); renderAssistantMarkdownInto(body, item.body, { cardKey, cardNumber: itemIndex + 1 }); }
-    if (item.kind === "thinking") {
+    if (collapsible) {
       const details = el("details", { className: "antigravityThinking" }), summary = el("summary", { textContent: title });
       details.open = expandedAntigravityProgressIds.has(item.progressId);
       const update = expanded => { if (setAntigravityThinkingExpanded(details, expanded)) schedulePageSearchRefresh({ preserveIndex: true, reveal: false }); };
@@ -18003,8 +18017,7 @@
       caseSensitive: value.caseSensitive === true,
       ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
       ...(value.autoOpen === false ? { autoOpen: false } : {}),
-      ...(normalizeClaudeProgressId(value.preferredProgressId) || normalizeClaudeTranscriptNoticeId(value.preferredProgressId)
-        ? { preferredProgressId: value.preferredProgressId } : {}),
+      ...(normalizeSourceProgressId(value.preferredProgressId) ? { preferredProgressId: value.preferredProgressId } : {}),
       ...(normalizeClaudeQueuedInputId(value.preferredInputId) ? { preferredInputId: value.preferredInputId } : {}),
     };
   }
@@ -20796,9 +20809,23 @@
         else token.attrs[i][1] = value;
       };
 
-      setAttr("target", "_blank");
-      setAttr("rel", "noreferrer noopener");
+      const href = String(token.attrGet("href") || "");
+      if (/^codex:/iu.test(href)) {
+        setAttr("href", "#");
+        if (/^codex:\/\/threads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(href)) {
+          setAttr("data-codex-history-thread", href);
+        }
+      } else {
+        setAttr("target", "_blank");
+        setAttr("rel", "noreferrer noopener");
+      }
       return defaultLinkOpen(tokens, idx, options, env, self);
+    };
+    const renderImage = mdi.renderer.rules.image;
+    mdi.renderer.rules.image = (tokens, idx, options, env, self) => {
+      const token = tokens[idx];
+      if (/^codex:/iu.test(String(token?.attrGet("src") || ""))) return "";
+      return renderImage(tokens, idx, options, env, self);
     };
 
     installTaskListRenderer(mdi);
@@ -20916,8 +20943,6 @@
 
   function splitPathAndLocation(pathLike, options) {
     const text = String(pathLike || "").trim();
-    const kind = detectPathKind(text);
-    if (!kind) return null;
 
     const hashTarget = options && options.allowHashSuffix === false ? null : parseHashPathLocation(text);
     if (hashTarget) return hashTarget;
@@ -20925,7 +20950,8 @@
     const colonTarget = options && options.allowColonSuffix === false ? null : parseColonPathLocation(text);
     if (colonTarget) return colonTarget;
 
-    return { fsPath: text, kind };
+    const kind = detectPathKind(text);
+    return kind ? { fsPath: text, kind } : null;
   }
 
   function parseHashPathLocation(text) {
@@ -20936,7 +20962,7 @@
   }
 
   function parseColonPathLocation(text) {
-    const m = text.match(/^(.*?)(?::(\d+)(?::(\d+))?)$/);
+    const m = text.match(/^(.*?):(\d+)(?::(\d+)|-\d+)?$/);
     if (!m) return null;
     return buildPathLocationTarget(m[1], m[2], m[3], text);
   }
@@ -20960,7 +20986,7 @@
 
   function detectPathKind(s) {
     const text = String(s || "").trim();
-    if (!text) return null;
+    if (!text || /[\u0000-\u001f\u007f\u2028\u2029]/u.test(text)) return null;
     if (isAbsolutePathLike(text)) return "absolute";
     return looksLikeRelativePath(text) ? "relative" : null;
   }
@@ -20984,7 +21010,7 @@
     if (text.includes("/") || text.includes("\\")) return true;
 
     const body = text.replace(/[?#].*$/u, "");
-    return /^[^\s\\/]+(?:\.[^\s\\/]+)+$/u.test(body);
+    return /^[^\\/]+\.[^\s.\\/]+$/u.test(body);
   }
 
   function safeDecodeURIComponent(s) {
