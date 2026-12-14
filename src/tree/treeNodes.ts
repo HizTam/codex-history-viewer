@@ -264,6 +264,20 @@ export interface SearchHit {
   role: "user" | "assistant" | "developer" | "tool";
   source?: "message" | "toolArguments" | "toolOutput" | "annotationTag" | "annotationNote" | "customTitle" | "originalTitle";
   snippet: string;
+  messageMatch?: SessionSearchMatch;
+}
+
+export const MAX_SEARCH_MATCHES_PER_MESSAGE = 8;
+
+type SessionSearchMatch = { ordinal: number; count: number };
+
+export function sanitizeSessionSearchMatch(value: unknown): SessionSearchMatch | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { ordinal, count } = value as Record<string, unknown>;
+  if (typeof ordinal !== "number" || !Number.isSafeInteger(ordinal) || ordinal < 0 ||
+      ordinal >= MAX_SEARCH_MATCHES_PER_MESSAGE || typeof count !== "number" ||
+      !Number.isSafeInteger(count) || count <= ordinal || count > MAX_SEARCH_MATCHES_PER_MESSAGE + 1) return undefined;
+  return { ordinal, count };
 }
 
 export interface SessionPageSearchSeed {
@@ -272,6 +286,7 @@ export interface SessionPageSearchSeed {
   queryInput: string;
   caseSensitive: boolean;
   preferredMessageIndex?: number;
+  preferredMatch?: SessionSearchMatch;
   autoOpen?: boolean;
 }
 

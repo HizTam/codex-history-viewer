@@ -1028,6 +1028,7 @@ mark.pageSearchMatch-logical {
 }
 
 .patchHunk {
+  --patch-diff-line-height: 16.2px;
   overflow-x: hidden;
   overflow-y: hidden;
   border: 1px solid var(--chv-patch-divider);
@@ -1050,6 +1051,23 @@ mark.pageSearchMatch-logical {
 
 .patchHunkHeaderText {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.patchHunkActionBtn-wrap {
+  flex-shrink: 0;
+  padding: 2px 5px;
+}
+
+.patchHunkActionBtn-wrap svg {
+  width: 14px;
+  height: 14px;
+}
+
+.patchHunkActionBtn-wrap[aria-pressed="true"] {
+  color: var(--vscode-inputOption-activeForeground, var(--chv-fg));
+  background: var(--vscode-inputOption-activeBackground, var(--chv-patch-surface));
+  border-color: var(--vscode-inputOption-activeBorder, var(--chv-accent));
 }
 
 .patchDiffColumnLabels {
@@ -1103,11 +1121,14 @@ mark.pageSearchMatch-logical {
 .patchDiffLineNo,
 .patchDiffText {
   border-top: 1px solid var(--chv-patch-divider-soft);
+  line-height: var(--patch-diff-line-height);
+  min-height: calc(var(--patch-diff-line-height) + 4px);
 }
 
 .patchDiffLineColumn > :first-child,
 .patchDiffTextColumn > :first-child {
   border-top: 0;
+  min-height: calc(var(--patch-diff-line-height) + 3px);
 }
 
 .patchDiffLineNo {
@@ -1119,7 +1140,6 @@ mark.pageSearchMatch-logical {
   background: var(--chv-patch-gutter-bg);
   color: var(--chv-muted);
   font-size: 11px;
-  line-height: 1.35;
   text-align: right;
   user-select: none;
 }
@@ -1137,7 +1157,6 @@ mark.pageSearchMatch-logical {
   padding: 2px 10px 1px;
   font-family: var(--vscode-editor-font-family);
   font-size: 12px;
-  line-height: 1.35;
   white-space: pre;
 }
 
@@ -1153,6 +1172,24 @@ mark.pageSearchMatch-logical {
   font-family: inherit;
   font-size: inherit;
   line-height: inherit;
+}
+
+.patchHunk-wrapEnabled .patchDiffText,
+.patchHunk-wrapEnabled .patchDiffTextColumn,
+.patchHunk-wrapEnabled .patchDiffCode {
+  min-width: 0;
+  width: 100%;
+}
+
+.patchHunk-wrapEnabled .patchDiffViewport {
+  overflow-x: hidden;
+}
+
+.patchHunk-wrapEnabled .patchDiffText,
+.patchHunk-wrapEnabled .patchDiffCode,
+.patchHunk-wrapEnabled .patchDiffCode span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .patchDiffCode.shiki {

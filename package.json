@@ -3,7 +3,7 @@
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
   "icon": "resources/extension-icon.png",
-  "version": "3.0.3",
+  "version": "3.1.0",
   "publisher": "hiztam",
   "author": "HizTam",
   "license": "MIT",
@@ -2557,6 +2557,37 @@
       {
         "command": "codexHistoryViewer.ui.en.handoffToCodex",
         "title": "%generated.ui.en.command.handoffToCodex%"
+      },
+      {
+        "command": "codexHistoryViewer.toggleMessageFold",
+        "title": "%cmd.toggleMessageFold%",
+        "category": "%cmd.category%"
+      },
+      {
+        "command": "codexHistoryViewer.collapseMessage",
+        "title": "%cmd.collapseMessage%",
+        "category": "%cmd.category%"
+      },
+      {
+        "command": "codexHistoryViewer.ui.ja.collapseMessage",
+        "title": "%generated.ui.ja.command.cmd.collapseMessage%"
+      },
+      {
+        "command": "codexHistoryViewer.ui.en.collapseMessage",
+        "title": "%generated.ui.en.command.cmd.collapseMessage%"
+      },
+      {
+        "command": "codexHistoryViewer.expandMessage",
+        "title": "%cmd.expandMessage%",
+        "category": "%cmd.category%"
+      },
+      {
+        "command": "codexHistoryViewer.ui.ja.expandMessage",
+        "title": "%generated.ui.ja.command.cmd.expandMessage%"
+      },
+      {
+        "command": "codexHistoryViewer.ui.en.expandMessage",
+        "title": "%generated.ui.en.command.cmd.expandMessage%"
       }
     ],
     "submenus": [
@@ -4461,6 +4492,34 @@
         {
           "command": "codexHistoryViewer.handoffToCodex",
           "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.toggleMessageFold",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.collapseMessage",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.ui.ja.collapseMessage",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.ui.en.collapseMessage",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.expandMessage",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.ui.ja.expandMessage",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.ui.en.expandMessage",
+          "when": "false"
         }
       ],
       "codexHistoryViewer.sessionInfoSubmenu.ja": [
@@ -6351,6 +6410,28 @@
           "when": "view == codexHistoryViewer.historyView && (codexHistoryViewer.uiLang != 'ja') && codexHistoryViewer.historyCompressionFilter != 'uncompressed'",
           "group": "7_historyCompression@3"
         }
+      ],
+      "webview/context": [
+        {
+          "command": "codexHistoryViewer.ui.ja.collapseMessage",
+          "when": "webviewId == 'codexHistoryViewer.chat' && chvMessageFoldAction == 'collapse' && (codexHistoryViewer.uiLang == 'ja')",
+          "group": "navigation@20"
+        },
+        {
+          "command": "codexHistoryViewer.ui.en.collapseMessage",
+          "when": "webviewId == 'codexHistoryViewer.chat' && chvMessageFoldAction == 'collapse' && (codexHistoryViewer.uiLang != 'ja')",
+          "group": "navigation@20"
+        },
+        {
+          "command": "codexHistoryViewer.ui.ja.expandMessage",
+          "when": "webviewId == 'codexHistoryViewer.chat' && chvMessageFoldAction == 'expand' && (codexHistoryViewer.uiLang == 'ja')",
+          "group": "navigation@20"
+        },
+        {
+          "command": "codexHistoryViewer.ui.en.expandMessage",
+          "when": "webviewId == 'codexHistoryViewer.chat' && chvMessageFoldAction == 'expand' && (codexHistoryViewer.uiLang != 'ja')",
+          "group": "navigation@20"
+        }
       ]
     },
     "configuration": {
@@ -6746,6 +6827,13 @@
           "scope": "application",
           "order": 90
         },
+        "codexHistoryViewer.autoRefresh.whenUnfocused": {
+          "type": "boolean",
+          "default": false,
+          "description": "%cfg.autoRefreshWhenUnfocused%",
+          "scope": "application",
+          "order": 90.1
+        },
         "codexHistoryViewer.autoRefresh.debounceMs": {
           "type": "number",
           "default": 2000,
@@ -6832,16 +6920,19 @@
           "default": "off",
           "enum": [
             "off",
+            "manual",
             "auto",
             "always"
           ],
           "enumItemLabels": [
             "%cfg.chatLongMessageFolding.labelOff%",
+            "%cfg.chatLongMessageFolding.labelManual%",
             "%cfg.chatLongMessageFolding.labelAuto%",
             "%cfg.chatLongMessageFolding.labelAlways%"
           ],
           "enumDescriptions": [
             "%cfg.chatUserLongMessageFolding.enumOff%",
+            "%cfg.chatLongMessageFolding.enumManual%",
             "%cfg.chatUserLongMessageFolding.enumAuto%",
             "%cfg.chatUserLongMessageFolding.enumAlways%"
           ],
@@ -6854,16 +6945,19 @@
           "default": "off",
           "enum": [
             "off",
+            "manual",
             "auto",
             "always"
           ],
           "enumItemLabels": [
             "%cfg.chatLongMessageFolding.labelOff%",
+            "%cfg.chatLongMessageFolding.labelManual%",
             "%cfg.chatLongMessageFolding.labelAuto%",
             "%cfg.chatLongMessageFolding.labelAlways%"
           ],
           "enumDescriptions": [
             "%cfg.chatAssistantLongMessageFolding.enumOff%",
+            "%cfg.chatLongMessageFolding.enumManual%",
             "%cfg.chatAssistantLongMessageFolding.enumAuto%",
             "%cfg.chatAssistantLongMessageFolding.enumAlways%"
           ],
@@ -7107,9 +7201,38 @@
           "description": "%cfg.resumeAntigravityMethod%",
           "scope": "application",
           "order": 123
+        },
+        "codexHistoryViewer.chat.middleClickMessageFolding": {
+          "type": "boolean",
+          "default": false,
+          "description": "%cfg.chatMiddleClickMessageFolding%",
+          "scope": "application",
+          "order": 104.1
+        },
+        "codexHistoryViewer.chat.codeBlock.lineNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "%cfg.chatCodeBlockLineNumbers%",
+          "scope": "application",
+          "order": 104.2
+        },
+        "codexHistoryViewer.chat.codeBlock.wordWrap": {
+          "type": "boolean",
+          "default": false,
+          "description": "%cfg.chatCodeBlockWordWrap%",
+          "scope": "application",
+          "order": 104.3
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "codexHistoryViewer.toggleMessageFold",
+        "key": "ctrl+alt+shift+enter",
+        "mac": "cmd+alt+shift+enter",
+        "when": "activeWebviewPanelId == 'codexHistoryViewer.chat' && !inputFocus && !inQuickOpen"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run -s generate:l10n && npm run -s check:l10n && npm run check:renderer && npm run check:katex && npm run compile",

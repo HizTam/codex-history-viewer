@@ -141,6 +141,7 @@ import {
   type SessionPageSearchSeed,
   YearNode,
   isSessionNode,
+  sanitizeSessionSearchMatch,
 } from "./tree/treeNodes";
 import {
   ControlTreeDataProvider,
@@ -586,6 +587,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   );
   const settingsPanel = new SettingsPanelManager(context, sqliteCache);
   chatPanels.setSearchHistoryPeerRefresh(() => fileChangeHistoryPanels.refreshSearchHistoryCandidates());
+  chatPanels.registerMessageFoldCommands(context.subscriptions);
   if (config.webviewRestoreAfterReload) {
     chatPanels.registerSerializer(context.subscriptions);
     fileChangeHistoryPanels.registerSerializer(context.subscriptions);
@@ -2378,6 +2380,13 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   let failedHistoryConfigurationRefreshGeneration: number | null = null;
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("codexHistoryViewer.chat.middleClickMessageFolding") ||
+          e.affectsConfiguration("codexHistoryViewer.chat.codeBlock")) {
+        chatPanels.refreshDisplayOptions();
+      }
+      if (e.affectsConfiguration("codexHistoryViewer.chat.codeBlock.wordWrap")) {
+        fileChangeHistoryPanels.refreshWordWrap();
+      }
       const uiLanguageChanged = e.affectsConfiguration("codexHistoryViewer.ui.language");
       const headerActionsChanged = e.affectsConfiguration("codexHistoryViewer.ui.alwaysShowHeaderActions");
       const timeGuideChanged = e.affectsConfiguration("codexHistoryViewer.ui.timeGuide.enabled");
@@ -2507,7 +2516,9 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       updatePinnedViewDescription();
       updateHistoryViewDescription();
       updateSearchViewDescription();
-      void autoRefreshService?.configure(getConfig(), computeAutoRefreshConsumerVisible(), vscode.window.state.focused);
+      const autoRefreshConfig = getConfig();
+      void autoRefreshService?.configure(autoRefreshConfig, computeAutoRefreshConsumerVisible(), vscode.window.state.focused);
+      if (autoRefreshChanged && autoRefreshConfig.autoRefresh.enabled) chatPanels.flushPendingAutoRefreshPanels();
       if (chatTurnTimelineModeChanged || toolDisplayModeChanged || longMessageFoldingChanged || imagesChanged) chatPanels.refreshPanels();
       else chatPanels.refreshI18n();
       if (nativeBookmarksChanged || timeGuideChanged || sourcesEnabledChanged) chatPanels.refreshNativeBookmarks();
@@ -9335,10 +9346,14 @@ function sanitizeSessionPageSearchSeed(value: unknown): SessionPageSearchSeed | 
     typeof source.preferredMessageIndex === "number" && Number.isFinite(source.preferredMessageIndex)
       ? Math.max(0, Math.floor(source.preferredMessageIndex))
       : undefined;
+  const preferredMatch = typeof preferredMessageIndex === "number"
+    ? sanitizeSessionSearchMatch(source.preferredMatch)
+    : undefined;
   return {
     queryInput,
     caseSensitive: source.caseSensitive === true,
     ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
+    ...(preferredMatch ? { preferredMatch } : {}),
     ...(source.autoOpen === false ? { autoOpen: false } : {}),
     ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId) ||
       isClaudeTranscriptNoticeId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),

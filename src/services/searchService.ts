@@ -5,7 +5,7 @@ import type { ArchiveLocationFilter, HistoryIndex, SessionSourceFilter, SessionS
 import { isSourceInventoryComplete } from "../sessions/sourceInventory";
 import { t } from "../i18n";
 import { safeDisplayPath, singleLineSnippet } from "../utils/textUtils";
-import { SearchRootNode, SearchSessionNode, type SearchHit } from "../tree/treeNodes";
+import { MAX_SEARCH_MATCHES_PER_MESSAGE, SearchRootNode, SearchSessionNode, type SearchHit } from "../tree/treeNodes";
 import {
   getDateScopeValue,
   matchesDateScope,
@@ -479,7 +479,7 @@ async function searchSessions(params: {
   let totalHits = 0;
 
   const total = sessions.length;
-  const maxPerMessage = 8;
+  const maxPerMessage = MAX_SEARCH_MATCHES_PER_MESSAGE;
   for (let i = 0; i < sessions.length; i += 1) {
     if (token.isCancellationRequested) return null;
     const s = sessions[i]!;
@@ -502,14 +502,16 @@ async function searchSessions(params: {
       if (totalHits >= maxResults) break;
       if (!roleFilter.has(m.role)) continue;
 
-      const matches = compiled.locateAll(m.text, maxPerMessage);
+      // One extra result tells the viewer when the visible list cannot describe all matches.
+      const matches = compiled.locateAll(m.text, maxPerMessage + 1);
       if (matches.length === 0) continue;
 
       if (!bySession.has(s.cacheKey)) bySession.set(s.cacheKey, { session: s, hits: [] });
       const bucket = bySession.get(s.cacheKey)!;
 
-      for (const located of matches) {
+      for (let ordinal = 0; ordinal < Math.min(maxPerMessage, matches.length); ordinal += 1) {
         if (totalHits >= maxResults) break;
+        const located = matches[ordinal]!;
         const snippet = singleLineSnippet(buildAround(m.text, located.hitAt, located.hitLen), 160);
         bucket.hits.push({
           messageIndex: m.messageIndex,
@@ -517,6 +519,9 @@ async function searchSessions(params: {
           source: m.source,
           ...(m.progressId ? { progressId: m.progressId, progressKind: m.progressKind } : {}),
           ...(m.inputId ? { inputId: m.inputId } : {}),
+          ...(compiled.mode !== "plain" && !m.progressId && !m.inputId && (m.role === "user" || m.role === "assistant")
+            ? { messageMatch: { ordinal, count: matches.length } }
+            : {}),
           snippet,
         });
         totalHits += 1;

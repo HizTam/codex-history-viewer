@@ -573,7 +573,9 @@
       "patchDiffUnavailable": "chat.patchDiffUnavailable",
       "patchDiffLimit": "chat.patchDiffLimit",
       "patchAddedUnavailable": "chat.patchAddedUnavailable",
-      "patchRemovedUnavailable": "chat.patchRemovedUnavailable"
+      "patchRemovedUnavailable": "chat.patchRemovedUnavailable",
+      "codeLineNumbers": "chat.tooltip.codeLineNumbers",
+      "codeWordWrap": "chat.tooltip.codeWordWrap"
     },
     "fileHistory": {
       "title": "fileChangeHistory.title",
@@ -662,7 +664,8 @@
       "antigravityPartial": "fileChangeHistory.antigravity.partial",
       "antigravityUnavailable": "fileChangeHistory.antigravity.unavailable",
       "patchAddedUnavailable": "chat.patchAddedUnavailable",
-      "patchRemovedUnavailable": "chat.patchRemovedUnavailable"
+      "patchRemovedUnavailable": "chat.patchRemovedUnavailable",
+      "codeWordWrap": "chat.tooltip.codeWordWrap"
     },
     "insights": {
       "title": "historyInsights.title",

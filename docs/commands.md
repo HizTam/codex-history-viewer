@@ -157,6 +157,8 @@ The view includes recorded changes from enabled providers. For Antigravity, it s
 
 The **File AI Change History** icon on Session Viewer diff cards opens the same view at the selected change, initially loading up to 100 nearby changes. Use **Load more** for the remaining history. A row combining multiple changes jumps to its first included change; an unavailable match displays a notice. The icon is available on both collapsed and expanded file rows when the target can be resolved to a file in the current workspace, independently of the optional Explorer context-menu setting.
 
+Use the wrap button in a diff hunk header to toggle word wrap for that hunk. The `codexHistoryViewer.chat.codeBlock.wordWrap` setting supplies the default for diffs in File AI Change History and the Session Viewer. Changes to the default apply to hunks that have no individual override.
+
 **Open in History** on a change card focuses an existing Session Viewer tab for that history and reveals the selected diff, preserving its temporary or dedicated mode and editor group. If no matching tab is open, it creates a dedicated tab in the current editor group.
 
 When opening changes in quick succession, the last selected change takes precedence.
@@ -185,6 +187,18 @@ Use **Load more** in Agent Runs to display additional items beyond the initial d
 For Codex, use **Open Settings > Session View > Usage limits** to select **Weekly limit**, **5-hour limit**, and **Credits** individually. The display is off by default and requires Basic or Live turn timeline mode.
 
 ## Session Actions
+
+| Command (EN label) | Command ID | Description |
+| --- | --- | --- |
+| Collapse Message | `codexHistoryViewer.collapseMessage` | Collapses the message selected through the Session Viewer context menu. |
+| Expand Message | `codexHistoryViewer.expandMessage` | Expands the message selected through the Session Viewer context menu. |
+| Toggle Message Folding | `codexHistoryViewer.toggleMessageFold` | Toggles the focused foldable message or a text selection within one foldable message. Default binding **Ctrl+Alt+Shift+Enter** on Windows and Linux, **Cmd+Alt+Shift+Enter** on macOS. Customize it in VS Code Keyboard Shortcuts. |
+
+The context menu and shortcut apply to eligible long user and assistant messages while details are hidden. Set `codexHistoryViewer.chat.userLongMessageFolding` or `codexHistoryViewer.chat.assistantLongMessageFolding` to `manual` (**Manual only**) to start with the full message and use the manual controls. **Off** disables folding for that role. Double-click the background of a collapsed message to expand it. Enable `codexHistoryViewer.chat.middleClickMessageFolding` to toggle folding with a middle-click away from links, code blocks, and interactive controls.
+
+Use the line-number and word wrap controls in the header of a code block, tool argument or result, or terminal output to change that display. Set the defaults in **Open Settings > Session View** with `codexHistoryViewer.chat.codeBlock.lineNumbers` and `codexHistoryViewer.chat.codeBlock.wordWrap`. Terminal output wraps by default when the word wrap setting has no explicit value.
+
+The session toolbar's automatic refresh button cycles between Off, Preserve Position, and Follow Latest. To allow refresh while VS Code is unfocused, enable **Refresh while the window is unfocused** under **Open Settings > History List > Automatic refresh**. This setting applies to History and to session tabs in Preserve Position or Follow Latest mode. It requires automatic history refresh to be enabled.
 
 When the Session Viewer timeline is empty, the card's **Show details** button opens any available details, such as environment or tool records. When the session has no conversation or details to display, the card shows an empty-state message.
 

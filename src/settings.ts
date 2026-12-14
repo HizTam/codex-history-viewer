@@ -10,7 +10,7 @@ export type HistoryDateBasis = "started" | "lastActivity";
 export type HistoryTitleSource = "generated" | "nativeWhenAvailable";
 export type PreviewTooltipMode = "full" | "compact" | "titleOnly";
 export type SearchIndexToolContent = "conversationOnly" | "toolCalls" | "toolCallsAndOutputs";
-export type LongMessageFoldingMode = "off" | "auto" | "always";
+export type LongMessageFoldingMode = "off" | "manual" | "auto" | "always";
 export type ChatOpenPosition = "top" | "lastMessage" | "latest";
 export type ChatPerformanceMode = "auto" | "normal" | "simplified";
 export type ChatTurnTimelineMode = "off" | "basic" | "live";
@@ -20,6 +20,7 @@ export type ResumeMethod = "extension" | "cli" | "both";
 
 export interface AutoRefreshConfig {
   enabled: boolean;
+  whenUnfocused: boolean;
   debounceMs: number;
   minIntervalMs: number;
 }
@@ -115,8 +116,8 @@ function parseEnabledSources(value: unknown): {
 }
 
 function parseLongMessageFoldingMode(value: unknown): LongMessageFoldingMode {
-  const normalized = String(value ?? "").trim().toLowerCase();
-  return normalized === "always" ? "always" : normalized === "auto" ? "auto" : "off";
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return normalized === "manual" || normalized === "auto" || normalized === "always" ? normalized : "off";
 }
 
 function parseChatOpenPosition(value: unknown): ChatOpenPosition {
@@ -237,11 +238,7 @@ export function getConfig(): CodexHistoryViewerConfig {
   const assistantLongMessageFolding = parseLongMessageFoldingMode(
     cfg.get<string>("chat.assistantLongMessageFolding") ?? legacyLongMessageFolding,
   );
-  const autoRefresh: AutoRefreshConfig = {
-    enabled: cfg.get<boolean>("autoRefresh.enabled") ?? false,
-    debounceMs: parseBoundedNumber(cfg.get<number>("autoRefresh.debounceMs"), 2000, 500, 60_000),
-    minIntervalMs: parseBoundedNumber(cfg.get<number>("autoRefresh.minIntervalMs"), 5000, 1000, 300_000),
-  };
+  const autoRefresh = getAutoRefreshConfig(cfg);
   const images: ImagesConfig = {
     enabled: cfg.get<boolean>("images.enabled") ?? true,
     maxSizeMB: parseBoundedNumber(cfg.get<number>("images.maxSizeMB"), 20, 1, 100),
@@ -307,5 +304,25 @@ export function getConfig(): CodexHistoryViewerConfig {
     chatTurnTimelineMode: parseChatTurnTimelineMode(cfg.get<string>("chat.turnTimeline.mode") ?? "off"),
     chatTurnQuotaWindows: parseChatTurnQuotaWindows(cfg.get<unknown>("chat.turnQuota.windows")),
     timeGuideEnabled: cfg.get<boolean>("ui.timeGuide.enabled") ?? false,
+  };
+}
+
+export function getChatDisplayOptions() {
+  const cfg = vscode.workspace.getConfiguration("codexHistoryViewer");
+  const wordWrapSetting = "chat.codeBlock.wordWrap";
+  return {
+    middleClickMessageFolding: cfg.get<unknown>("chat.middleClickMessageFolding") === true,
+    codeBlockLineNumbers: cfg.get<unknown>("chat.codeBlock.lineNumbers") === true,
+    codeBlockWordWrap: cfg.get<unknown>(wordWrapSetting) === true,
+    terminalOutputWordWrap: cfg.inspect?.<unknown>(wordWrapSetting)?.globalValue !== false,
+  };
+}
+
+export function getAutoRefreshConfig(cfg = vscode.workspace.getConfiguration("codexHistoryViewer")): AutoRefreshConfig {
+  return {
+    enabled: cfg.get<unknown>("autoRefresh.enabled") === true,
+    whenUnfocused: cfg.get<unknown>("autoRefresh.whenUnfocused") === true,
+    debounceMs: parseBoundedNumber(cfg.get<number>("autoRefresh.debounceMs"), 2000, 500, 60_000),
+    minIntervalMs: parseBoundedNumber(cfg.get<number>("autoRefresh.minIntervalMs"), 5000, 1000, 300_000),
   };
 }
