@@ -294,6 +294,25 @@
     }
   }
 
+  function getTextUnitMatchRanges(element, matches) {
+    const record = getTextUnit(element);
+    if (!record) return null;
+    const mapping = createTextUnitMapping(element, record.sourceText, record.mode);
+    if (!mapping) return null;
+    const plan = buildTextHighlightPlan(record.sourceText.length, mapping.spans, matches);
+    if (!plan) return null;
+
+    const ranges = matches.map(() => []);
+    for (const fragment of plan.fragments) {
+      const span = mapping.spans[fragment.spanIndex];
+      const range = element.ownerDocument.createRange();
+      range.setStart(span.node, fragment.startOffset);
+      range.setEnd(span.node, fragment.endOffset);
+      ranges[fragment.matchIndex].push(range);
+    }
+    return ranges;
+  }
+
   function buildTextHighlightPlan(sourceLength, rawSpans, rawMatches) {
     if (!Number.isSafeInteger(sourceLength) || sourceLength < 0) return null;
     if (!Array.isArray(rawSpans) || !Array.isArray(rawMatches)) return null;
@@ -462,6 +481,7 @@
     findTextUnit,
     getInvalidKind,
     getTextUnit,
+    getTextUnitMatchRanges,
     highlightTextUnit,
     isSlashRegexLike,
     registerTextUnit,

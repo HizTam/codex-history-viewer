@@ -2,7 +2,7 @@
 
 Browse, search, and organize past Codex CLI, Claude Code, and Antigravity sessions. Resume sessions through supported editor extensions or prepared CLI commands.
 
-Version **3.0.3** (2026-12-10).
+Version **3.1.0** (2026-12-14).
 
 ![Codex History Viewer screenshot](media/screenshot.png)
 
@@ -86,6 +86,10 @@ If the timeline is empty, a card near the top identifies any available details, 
 Use **Open Session as Markdown** for a transcript document. See [Transcript links](docs/commands.md#transcript-links) for opening related sessions and files.
 
 Markdown tables use visible cell separators, wrap long content, and scroll horizontally within the table when needed. Each table has an action for copying only that table in its original Markdown form.
+
+Right-click within a foldable message to collapse or expand it. To use the customizable shortcut, focus the message or select text within it, then press **Ctrl+Alt+Shift+Enter** (**Cmd+Alt+Shift+Enter** on macOS). Double-click the background of a collapsed message to expand it. Middle-click folding is available as an opt-in Session View setting.
+
+Use the double chevron at the upper left of a code block to toggle line numbers. The wrap and copy buttons are at the upper right. The controls also apply to tool arguments, tool results, and terminal output. Set the line-number and wrapping defaults in **Open Settings > Session View**. A block toggle applies to that displayed block. Copying and exporting keep the original text.
 
 Fenced `mermaid` blocks render as inline diagrams. Each diagram can switch between Light and Dark display modes, open in a non-modal right-side pane for fit-to-view, zoom, scroll, drag-to-pan, and keyboard navigation, and be saved as SVG, PNG, or Mermaid source (`.mmd`).
 
@@ -240,6 +244,8 @@ Open this view with the **File AI Change History** icon on a Session Viewer diff
 
 The view is scoped to the current workspace and selected file. It supports history source toggles, in-page search with shared query history and richer query syntax, incremental **Load more**, previous/next navigation, and **Open in History** links back to the matching diff card in the original session. Diff code is syntax-highlighted when the language can be determined from the file path; otherwise, it is displayed as plain text.
 
+Use the wrap button in a diff hunk's header to toggle word wrap for that hunk. The word wrap setting under **Open Settings > Session View** sets the default for diffs in both views. Each hunk can override that default.
+
 File AI Change History follows project associations when resolving related history, so associated project displays and path mappings are reflected when possible. Hidden sessions remain part of its candidate history.
 
 ## History Insights
@@ -313,7 +319,8 @@ Common settings include:
 - `codexHistoryViewer.sessionRow.showProject`: show or hide project aliases or paths in History, Pinned, and Search session rows while keeping them available in tooltips.
 - `codexHistoryViewer.search.indexToolContent`: control search index tool-content scope.
 - `codexHistoryViewer.fileChangeHistory.explorerContextMenu.enabled`: show File AI Change History in Explorer.
-- `codexHistoryViewer.autoRefresh.enabled`: watch local session files and refresh the History tree and opted-in session tabs when the VS Code window is focused and the History tree is visible or an opted-in session tab is open.
+- `codexHistoryViewer.autoRefresh.enabled`: watch local session files and refresh History and opted-in session tabs when History is visible or an opted-in session tab is open. Refresh runs while the VS Code window is focused by default.
+- `codexHistoryViewer.autoRefresh.whenUnfocused`: keep automatic refresh running when the VS Code window loses focus. Enable it under **Open Settings > History List > Automatic refresh** after enabling automatic history refresh.
 - `codexHistoryViewer.chat.openPosition`: open the session view at the top, the last viewed message, or the latest rendered card.
 - `codexHistoryViewer.chat.stickyUserPrompt`: keep the current user prompt visible while scrolling the session timeline.
 - `codexHistoryViewer.chat.performanceMode`: choose the default session rendering performance mode.
@@ -363,7 +370,7 @@ The defaults are designed for regular use. These settings are useful starting po
 | More compact session rows                            | Turn off `codexHistoryViewer.sessionRow.showTimestamp`, `codexHistoryViewer.sessionRow.showProject`, or both. Hidden details remain available in tooltips. |
 | Long sessions, bookmarks, or frequent timeline jumps | Enable `codexHistoryViewer.ui.timeGuide.enabled`.                                                                                                         |
 | Frequent image-heavy sessions                        | Lower `codexHistoryViewer.images.thumbnailSize` or `codexHistoryViewer.images.maxSizeMB`.                                                                 |
-| Live-updating session files                          | Enable `codexHistoryViewer.autoRefresh.enabled` when you want the History tree and opted-in session tabs to refresh while the VS Code window is focused.  |
+| Live-updating session files                          | Enable automatic refresh under **History List > Automatic refresh**. Enable **Refresh while the window is unfocused** to keep it running after the window loses focus. |
 | Restoring extension tabs after reload                | Enable `codexHistoryViewer.webview.restoreAfterReload` only if you accept the experimental duplicate-tab caveat.                                          |
 
 If history, search, or analysis results look stale, run **Open Settings > Maintenance > Rebuild Cache** or **Control > Rebuild Cache**. After confirmation, it recreates the history cache, search index, and analysis data.
@@ -378,15 +385,13 @@ See the [Command Reference](docs/commands.md) for view buttons, context menus, a
 - If the official Codex extension stops reopening a session, try `Developer: Reload Webviews`, then `Developer: Restart Extension Host`, then `Developer: Reload Window`.
 - **Move to Archive** and **Move to Codex History** use the official Codex provider when available. Moving archived sessions back to normal history can fall back to a filesystem move if needed.
 
-## What's New in 3.0.3
+## What's New in 3.1.0
 
-- Follow a thread link from a local Codex session to open the linked conversation in a separate tab.
-- Select a range of lines from a file link in the Session Viewer or a Markdown transcript.
-- Failed Codex turns are labeled **Failed** in the Session Viewer. History Insights excludes them from completed and interrupted turn counts.
-- **Hide Metadata-only Sessions** now also hides eligible Codex sessions in `legacy` history mode.
-- Antigravity conversations without a workspace no longer prevent other conversations from appearing in History.
-
-The first History load or search after updating may take longer while the extension rebuilds its caches.
+- Collapse and expand Session Viewer messages from their context menu or with a keyboard shortcut. Choose **Manual only** to start each eligible message expanded.
+- Toggle line numbers and word wrap for code blocks, tool details, and terminal output.
+- Wrap individual diff hunks in File AI Change History and share the default with Session Viewer diffs.
+- Improve responsiveness when opening many diffs in the Session Viewer, browsing large file histories, or resizing either view.
+- Keep History and opted-in session tabs up to date while the VS Code window is unfocused.
 
 ## Changelog
 
@@ -394,7 +399,7 @@ See [CHANGELOG](CHANGELOG.md).
 
 ## Security
 
-Use Codex History Viewer v3.0.3 or later. This release updates Mermaid's DOMPurify sanitizer to **3.5.1** and uses **Node.js 24.24.0 LTS** for development and builds. The security policy covers the Zstandard and Markdown fixes and the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files. [Security Policy](SECURITY.md)
+Use Codex History Viewer v3.0.3 or later. Version 3.1.0 includes the DOMPurify **3.5.1** update introduced in v3.0.3 and uses **Node.js 24.24.0 LTS** for development and builds. The security policy covers the Zstandard and Markdown fixes and the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files. [Security Policy](SECURITY.md)
 
 ## Privacy
 

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { ChatPanelManager } from "../chat/chatPanelManager";
 import { t } from "../i18n";
-import { getConfig, type CodexHistoryViewerConfig } from "../settings";
+import { getChatDisplayOptions, getConfig, type CodexHistoryViewerConfig } from "../settings";
 import {
   elapsedMs,
   formatDebugFields,
@@ -164,6 +164,14 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
         },
       }),
     );
+  }
+
+  public refreshWordWrap(): void {
+    const wordWrapDefault = getChatDisplayOptions().codeBlockWordWrap;
+    for (const panel of this.panelsByKey.values()) {
+      if (!this.readyByPanel.get(panel)) continue;
+      void postLocalizedMessage(panel.webview, "fileHistory", { type: "wordWrapDefault", wordWrapDefault });
+    }
   }
 
   public refreshI18n(): void {
@@ -330,7 +338,11 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
       await this.handleMessage(panel, msg);
     });
     panel.onDidChangeViewState(() => {
-      void postLocalizedMessage(panel.webview, "fileHistory", { type: "viewState", visible: panel.visible });
+      void postLocalizedMessage(panel.webview, "fileHistory", {
+        type: "viewState",
+        visible: panel.visible,
+        ...(panel.visible ? { wordWrapDefault: getChatDisplayOptions().codeBlockWordWrap } : {}),
+      });
     });
   }
 
@@ -1003,6 +1015,7 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
       reason: options.reason,
       bookmarks: bookmarkState.bookmarkKeys,
       searchHistoryCandidates: this.getSearchHistoryCandidates(this.resolvePanelSearchHistoryProjectKey(panel)),
+      wordWrapDefault: getChatDisplayOptions().codeBlockWordWrap,
       timeGuideEnabled: config.timeGuideEnabled,
       debugLoggingEnabled: this.logger?.isDebugEnabled() ?? false,
       scrollAnchor: restoreScrollAnchor,
@@ -1071,6 +1084,7 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
     const sharedTimeGuideJsUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "media", "sharedTimeGuide.js"),
     );
+    const sharedWordWrapUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "sharedWordWrap.js"));
     const cssUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "fileChangeHistory.css"));
     const pageSearchCoreUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "media", "pageSearchCore.js"),
@@ -1127,6 +1141,7 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
   <script nonce="${nonce}" src="${shikiBundleUri}"></script>
   <script nonce="${nonce}" src="${sharedTimeGuideJsUri}"></script>
   <script nonce="${nonce}" src="${pageSearchCoreUri}"></script>
+  <script nonce="${nonce}" src="${sharedWordWrapUri}"></script>
   <script nonce="${nonce}" src="${jsUri}"></script>
 </body>
 </html>`;

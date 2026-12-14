@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.0] - 2026-12-14
+
+### Added
+
+- Collapse or expand eligible user and assistant messages in the Session Viewer from their context menu or with a customizable keyboard shortcut. The default is **Ctrl+Alt+Shift+Enter** on Windows and Linux and **Cmd+Alt+Shift+Enter** on macOS. Double-click the background of a collapsed message to expand it. You can also enable middle-click folding in Session View settings. ([Discussion 20](https://github.com/HizTam/codex-history-viewer/discussions/20))
+- Added a **Manual only** mode for folding long user and assistant messages. Messages start expanded and can be collapsed and reopened manually.
+- Toggle line numbers and word wrap independently for each code block, tool argument or result, and terminal output in the Session Viewer. Set the defaults in Session View settings. ([Discussion 31](https://github.com/HizTam/codex-history-viewer/discussions/31))
+- Added a word wrap button to each diff hunk in File AI Change History. The default is shared with Session Viewer diffs, and individual hunk settings take precedence.
+- Added an option to keep refreshing History and session tabs with automatic refresh enabled while the VS Code window is unfocused.
+
+### Fixed
+
+- Reduced rendering overhead when opening many diff hunks in the Session Viewer or resizing the window with those hunks open.
+- Improved responsiveness when displaying many diffs in File AI Change History or resizing its window.
+
 ## [3.0.3] - 2026-12-10
 
 ### Added

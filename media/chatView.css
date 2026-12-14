@@ -4803,6 +4803,7 @@ body.vscode-high-contrast-light .turnQuotaTooltip {
 }
 
 .patchDiffLineNo {
+  box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
@@ -6458,12 +6459,26 @@ body.vscode-high-contrast-light .markdown .taskListCheckbox {
 .codeHeader {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 5px;
   padding: 6px 8px;
   background: rgba(128, 128, 128, 0.08);
   border-bottom: 1px solid var(--chv-border);
   font-size: 12px;
   color: var(--chv-muted);
+}
+
+.codeLanguageLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codeHeaderActions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
 }
 
 .codeHeader button {
@@ -6479,10 +6494,29 @@ body.vscode-high-contrast-light .markdown .taskListCheckbox {
   border-color: var(--chv-accent);
 }
 
-.codeHeader .codeCopyBtn.iconBtn {
+.codeHeader .codeCopyBtn.iconBtn,
+.codeHeader .codeDisplayToggle.iconBtn {
   /* Keep code block copy buttons compact when rendered as icons. */
   padding: 2px 6px;
   line-height: 0;
+}
+
+.codeDisplayToggle[aria-pressed="true"],
+.patchHunkActionBtn-wrap[aria-pressed="true"] {
+  color: var(--vscode-inputOption-activeForeground, var(--chv-fg));
+  background: var(--vscode-inputOption-activeBackground, var(--chv-code-bg));
+  border-color: var(--vscode-inputOption-activeBorder, var(--chv-accent));
+}
+
+.codeDisplayToggle[data-code-display-action="lineNumbers"][aria-pressed="true"] svg {
+  transform: scaleX(-1);
+}
+
+.codeBlock-terminal .systemEventOutput {
+  border-top: 0;
+  margin: 0;
+  white-space: pre;
+  overflow-wrap: normal;
 }
 
 pre {
@@ -6525,6 +6559,67 @@ pre {
 
 .codeBlock .shiki .line:empty {
   min-height: 1lh;
+}
+
+.codeBlock .codeDisplayPlain {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+}
+
+.codeBlock-wordWrap .codeDisplayPre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.codeBlock-wordWrap .shiki code,
+.codeBlock-wordWrap .codeDisplayPlain {
+  min-width: 0;
+}
+
+.codeBlock-lineNumbers .codeDisplayPre {
+  counter-reset: code-line;
+}
+
+.codeBlock-lineNumbers .codeDisplayPlain {
+  display: block;
+  min-width: max-content;
+  white-space: normal;
+}
+
+.codeBlock-lineNumbers.codeBlock-wordWrap .codeDisplayPlain {
+  min-width: 0;
+}
+
+.codeBlock-lineNumbers :is(.shiki .line, .codeDisplayLine) {
+  display: block;
+  min-height: 1lh;
+  padding-left: var(--code-line-gutter);
+  white-space: pre;
+  counter-increment: code-line;
+}
+
+.codeBlock-lineNumbers.codeBlock-wordWrap :is(.shiki .line, .codeDisplayLine) {
+  white-space: pre-wrap;
+}
+
+.codeBlock-lineNumbers :is(.shiki .line, .codeDisplayLine)::before {
+  content: counter(code-line) / "";
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  float: left;
+  box-sizing: border-box;
+  width: var(--code-line-gutter);
+  height: 1lh;
+  margin-left: calc(-1 * var(--code-line-gutter));
+  padding-right: 0.65em;
+  color: var(--vscode-editorLineNumber-foreground, var(--chv-muted));
+  background: var(--chv-code-bg);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
 }
 
 body.vscode-dark .codeBlock .shiki {

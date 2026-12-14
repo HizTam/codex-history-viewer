@@ -597,17 +597,19 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 ### 3.5 自動更新
 
 - 履歴の自動更新設定は既定では無効 (`codexHistoryViewer.autoRefresh.enabled = false`)
+- `codexHistoryViewer.autoRefresh.whenUnfocused` は既定で `false`。履歴の自動更新が有効な場合に、非フォーカス中も履歴一覧と自動更新オンのセッションタブを更新できる。設定画面では「履歴一覧 > 自動更新」に表示し、リソース使用への影響を示す
 - 有効時は Codex / Claude Code の履歴 `.jsonl` を監視する
 - Codex source と Codex archived sessions が有効な場合は archived root も監視対象に含める
 - 変更イベントは `autoRefresh.debounceMs` でまとめ、`autoRefresh.minIntervalMs` より短い間隔では refresh しない
+- 非フォーカス時の更新設定を切り替えても、同じ監視対象への実行中の更新は、成功時の完了時刻と失敗時の保留を維持する。親設定が無効になった場合、監視対象が変わった場合、サービスを破棄した場合は、古い完了結果で時刻やキューを更新しない
 - 自動更新オンの開いているセッションは、既存の polling 間隔を変えずに、重複除去した対象ごとに1回の `stat` から `{mtimeMs, size}` を比較する。size の増減、または1msを超える mtime の増減を変更として扱う
 - watcher / polling の変更受付時刻を process-local に保持し、debounce の quiet deadline に使う。固定・未来・欠損 mtime を debounce clock には使わない
 - 実際の refresh 実行条件:
   - History view が表示中、または自動更新オンのセッションタブが開いている
-  - VS Code ウィンドウがフォーカス中
+  - VS Code ウィンドウがフォーカス中、または `autoRefresh.whenUnfocused` が有効
 - 自動更新オンのセッションタブは、エディタ上で裏タブになっていても更新対象にする
-- VS Code ウィンドウ非フォーカス中、または更新対象 consumer がない間の変更は pending として保持する
-- フォーカス復帰時、または更新対象 consumer が現れた時に pending があれば更新予約する
+- 非フォーカス中の更新が無効なときや更新対象がない間の変更は保留する。フォーカスの復帰、設定の有効化、対象の表示により実行条件が揃ったとき、保留中の変更をまとめて更新する
+- セッションビュー側も同じフォーカス条件を使う。準備前、可視レイアウトの確定前、モデル配信中は従来の保留経路を使い、表示位置保持と最新追従を維持する
 - セッションビューのヘッダーにある自動更新ボタンは、履歴の自動更新設定が有効なときだけ表示する
 - セッションタブの自動更新モードは `off` / `preserve` / `follow` を持つ
 - 新規セッションタブ、または再利用タブで別セッションへ切り替わったタブは `off` から開始する
@@ -707,7 +709,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - 別セッションへ切り替わった場合は閉じる
 - セッションビューのスクロール領域は固定ヘッダーの下に分離し、スクロールバーがヘッダー横から始まらないようにする
 - セッションビューのヘッダーには、検索ボタンと再読み込みボタンの間に自動更新ボタンを置く
-- セッションビューのヘッダーには、ピン留めボタンの右にカスタムタイトルの pencil アイコンを置き、QuickPick から設定 / 消去を選べるようにする
+- セッションビューのヘッダーには、ピン留めボタンの右にカスタムタイトルの pencil アイコンを置き、QuickPick から設定 / 消去を選べるようにする。変更後は履歴一覧とタブの表示名を更新し、セッション本文の開閉状態とスクロール位置を保持する
 - セッションタイムラインでは、現在のユーザープロンプトを上部に追従表示できる
 - assistant 応答に Codex のメモリー引用情報が含まれる場合は、本文末尾ではなく折りたたみ表示として扱う
 - Codexの`request_user_input_async`は、完了した`AgentMessage`だけを通常のassistant messageへ1回投影し、Session Viewer、検索、Markdown transcript、Resume、Handoffで共通の会話として扱う。開始eventと制御用function call / outputは表示せず、質問本文の重複、tool件数への混入、通常turnの早期完了を防ぐ
@@ -765,6 +767,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - `全差分を開く` は patch group card 内の in-place all-diff mode として動作し、オーバーレイ、別タブ、別パネルは使わない。押下時は対象 card だけを全幅にし、file list を全件表示し、全 file の patch detail を同じ card 内で展開する
 - `全差分を閉じる` は同じ card の全 patch detail を閉じ、compact file summary に戻す。解除時は all-diff mode に入る前の card 幅状態を復元する。file row の個別クリックによる単体 patch detail 展開は従来どおり残す
 - all-diff mode でも diff body は既存の deferred rendering / loading 表示を使い、全 entry の wrapper は描画しつつ、diff body の実体を同期的に一括描画しない
+- セッションビューでは遅延描画の各処理枠で追加した差分ハンクをまとめて整列し、処理枠の前後でスクロール位置を補正する。リサイズ時は開いているハンク全体の行高を計測してから反映する
 - `Show details` OFF で描画されないカードは、先頭 / 末尾スクロールおよび `follow` の対象に含めない
 - `Show details` OFF では tool 引数 / tool 出力 / patch diff 行などの重い詳細を省略し、必要時に full detail を再読み込みする
 - `chat.performanceMode` は `auto` / `normal` / `simplified` を持つ
@@ -1026,7 +1029,11 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - ファイル履歴はSession Webviewと同じShiki / Mermaid共通bundleを再利用してVSIX内の文法重複を避けるため、初回表示には同bundleの読み込み・初期化コストが加わる
 - Shikiで分割されたtoken `span`はWebview内page searchの検索単位にしない。`media/pageSearchCore.js`が元コードをDOM属性やhidden要素ではなくWeakMapで保持し、コードブロック全体またはdiff一行を論理検索単位として検索する。token境界をまたぐ語句も一件として数え、snippet、anchor、File AI Change Historyのcard内occurrenceは元コードとDOM順から生成する。元コードと表示DOMを写像できないShiki出力は描画時にプレーンテキストへfallbackし、登録後の写像失敗時もmarkなしの論理検索結果として本文と件数を失わない
 - Session WebviewのShikiコードブロックでは、空の`code > .line`要素にCSSで`1lh`の最小高さを与え、元コードの先頭・途中・末尾および連続する空行を各1行分表示する。疑似要素や空白文字をDOMへ追加せず、`textContent`、コピー元文字列、Webview内検索の論理テキストとoffsetを変更しない
-- info string は既存どおり文字列化、前後空白除去、小文字化、固定alias mapの順で処理する。コード本文を実行せず、本文、session ID、session pathをログへ追加しない。Mermaidの`mermaid` / `mmd` fence、GFM、KaTeX、code block header / copyの既存経路は変更しない
+- info string は既存どおり文字列化、前後空白除去、小文字化、固定alias mapの順で処理する。コード本文を実行せず、本文、session ID、session pathをログへ追加しない。Mermaidの`mermaid` / `mmd` fence、GFM、KaTeXの処理は従来と同じ経路を使う
+- Session Viewer のコードブロック、ツール詳細、ターミナル出力では、ヘッダー左端の矢印で行番号、右端の折り返しボタンでソフトラップを切り替える。折り返しボタンは現在の状態を、無効時は横線、有効時は折り返し矢印で示す。`codexHistoryViewer.chat.codeBlock.lineNumbers` と `codexHistoryViewer.chat.codeBlock.wordWrap` はアプリケーション設定で、ともに既定値は `false`。未指定のターミナル出力は従来の折り返しを維持する。各ブロックの上書きは、そのブロックが描画されている間保持する
+- セッションビューとファイルの AI 更新履歴の差分にも `chat.codeBlock.wordWrap` を既定値として使う。共通のアイコンでハンクごとの折り返しを切り替え、個別に設定した状態を優先する。左右の本文と行番号の高さを揃え、表示上の折り返しを検索やコピーの原文に加えない
+- Shiki の論理行を再利用し、プレーンコードは行番号の初回表示時にだけ行を作る。番号は論理行あたり1つで、折り返しは CSS で行う。コード内の選択コピー、コード全体のコピー、ページ内検索、Markdown 出力は表示オプション変更後も元のテキストを使う
+- 折りたたみ可能なメッセージは、VS Code 標準の右クリック項目と変更可能なキーバインドで開閉できる。既定の `Ctrl+Alt+Shift+Enter`（macOS は `Cmd+Alt+Shift+Enter`）は、フォーカス中のカードまたは単一カード内の選択を対象とする。通常メッセージの開閉では対象カードだけを変更する。中クリックの `codexHistoryViewer.chat.middleClickMessageFolding` は既定で無効で、ダブルクリックは閉じたカードの背景でのみ展開する。右クリック対象は現在のカードに紐づく一時トークンで照合する
 
 ### 3.6.8 assistant Markdown 表
 
@@ -1084,6 +1091,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - `chat.toolDisplayMode`
 - `chat.userLongMessageFolding`
 - `chat.assistantLongMessageFolding`
+  - 各設定の `manual` は「手動のみ」。通常表示では `always` と同じ長さで対象を判定し、初期表示を展開する。手動で閉じた状態と差分の個別折り返しは、設定変更などで同じセッションのモデルを再配信しても保持する。しおりと固定プロンプトから移動するときは折りたたみを保持し、検索で隠れた箇所を選んだときは対象の本文を展開する。
 - `chat.stickyUserPrompt`
 - `chat.turnTimeline.mode`
   - `task_complete` に正規のエラーが記録された Codex ターンは「失敗」と表示し、Insights の成功・中断件数から除く
@@ -1301,6 +1309,7 @@ CLI 再開用の実行ファイルパス設定は追加しない。CLI executabl
 - `src/fileHistory/fileChangeHistoryTypes.ts`
   - File AI Change History 用の source、card、query、reveal target などの型を定義する
 - `media/fileChangeHistory.js` / `media/fileChangeHistory.css`
+  - 大量の差分カードは短い処理に分けて組み立て、最新の描画が完了してから差し替える。初期状態で閉じている大きな差分は展開時に本文を作り、折り返しの行高は表示対象のハンク全体で測定と反映を分ける
   - ファイル履歴 Webview のヘッダー、source toggle、検索、diff card、load more、空状態、stale banner を描画する
   - diff card は通常履歴 Webview の diff card と同じ before / after column、行番号、追加 / 削除表示を使う
   - diff cardの言語は`media/codeLanguageSupport.js`で対象パスから推定し、hunkの左右単位でShiki処理してVS CodeのLight / Dark / High Contrastテーマへ追従する。huge diff、200,000文字超過、行数・各行本文不一致、Shiki失敗時はプレーンテキストへfallbackする
@@ -2784,8 +2793,8 @@ git diff --check
 - 自動更新オンのセッションタブが開いているとき、History view が非表示でも対象タブが自動更新される
 - 自動更新オンのセッションタブが裏タブでも、VS Code ウィンドウがフォーカス中なら更新される
 - History view が非表示かつ自動更新オンのセッションタブが開いていないとき、自動更新は保留される
-- VS Code ウィンドウが非フォーカスのとき、自動更新は保留され、フォーカス復帰時に 1 回だけ反映される
-- Historyの更新完了がフォーカス喪失中に到着しても、ready済みの裏タブはフォーカス復帰時にpendingを解消し、次のファイル変更やタブ表示を待たない。可視タブの未完了layout、not-ready、mode off、破棄済みの配送制限は維持する
+- VS Code ウィンドウが非フォーカスのとき、既定ではフォーカス復帰時に保留した自動更新をまとめて反映する。追加設定が有効なら、対象の履歴一覧と自動更新オンのセッションタブが非フォーカス中にも更新される
+- 非フォーカス中の更新が無効なとき、フォーカス喪失後に履歴更新が完了しても、準備済みの裏タブはフォーカス復帰時に保留を解消し、次のファイル変更やタブ表示を待たない。可視タブのレイアウト未確定、準備前、モードオフ、破棄済みのタブへの配信制限は維持する
 - open auto-refresh target の mtime が固定されたまま size が増減した場合も polling で変更を検知し、対象セッションを既存 debounce / min interval の範囲で更新する
 - watcher重複通知、フォーカス復帰、live expiry再評価で最終表示モデルが変化しなかった場合、fingerprint一致によりWebviewのtimeline全件再描画を行わない。同じ件数の本文変更、running状態、annotation、bookmark、表示設定の変更は一致扱いにせず反映する
 - live mode の active Codex session は、有効 JSONL record が進行し、末尾 record timestamp が30分以内なら mtime が30分以上固定されても running を維持する。末尾 record の timestamp が欠損または不正な場合だけ進行の観測時刻を使い、size だけ増えた不完全な末尾行や mtime だけの touch では activity 期限を延長しない。readyかつ自動更新オンの裏タブはbackground refreshでもrunningを維持し、タブ復帰時に可視性だけを理由として消さない
@@ -2847,7 +2856,8 @@ git diff --check
 - `reusable` タブに表示中のセッションをメニューから開いた後、別履歴をツリー選択すると新しい `reusable` タブが使われ、昇格済みタブは差し替わらない
 - `session` タブとして開いたセッションをツリー選択しても、`reusable` タブへ降格しない
 - セッションタイムライン表示で `toolDisplayMode` を `detailsOnly` / `compactCards` で切り替えるとツール行の表示が変わる
-- `userLongMessageFolding` / `assistantLongMessageFolding` が `off` / `auto` / `always` で期待どおり折りたたみ動作する
+- `userLongMessageFolding` / `assistantLongMessageFolding` が `off` / `manual` / `auto` / `always` で期待どおり動作する。`manual` は初期状態で展開し、同一セッションの再描画や他方の設定変更で手動の折りたたみを保持する
+- しおりから移動しても閉じた本文を維持する。セッション内検索と履歴検索では、読める一致を選んだときは閉じたまま、隠れた一致を選んだときは対象の本文を展開する
 - `Show details` ON 時は長文メッセージが常に全文表示になる
 - `Show details` OFF 時は usage 行が表示されない
 - `Show details` ON 時は Codex / Claude Code の assistant 応答後に usage 行が表示され、クリックで詳細が展開 / 折りたたみされる

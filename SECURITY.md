@@ -1,6 +1,6 @@
 # Security Policy
 
-Last updated: 2026-12-10
+Last updated: 2026-12-14
 
 ## Supported Versions
 
@@ -21,7 +21,7 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 | 1.2.2 through 2.7.x | Does not include all current Markdown and KaTeX dependency security updates; upgrade to 3.0.1 or later. |
 | 1.2.1 and earlier | Do not install or redistribute historical VSIX files. |
 
-## Dependencies Bundled in 3.0.3
+## Dependencies Bundled in 3.1.0
 
 | Component | Bundled version | Use |
 | --- | --- | --- |

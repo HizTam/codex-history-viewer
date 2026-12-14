@@ -56,7 +56,7 @@ import {
   type MermaidExportScope,
 } from "./mermaidExport";
 import { t } from "../i18n";
-import { getConfig, type ChatTurnTimelineMode, type ResumeMethod } from "../settings";
+import { getAutoRefreshConfig, getChatDisplayOptions, getConfig, type ChatTurnTimelineMode, type ResumeMethod } from "../settings";
 import { resolveDateTimeSettings } from "../utils/dateTimeSettings";
 import { truncateByDisplayWidth } from "../utils/textUtils";
 import type { DebugLogger } from "../services/logger";
@@ -75,7 +75,7 @@ import type {
   ChatTurnSummary,
   ChatWebviewPathMode,
 } from "./chatTypes";
-import type { SessionPageSearchSeed } from "../tree/treeNodes";
+import { sanitizeSessionSearchMatch, type SessionPageSearchSeed } from "../tree/treeNodes";
 import type { FileChangeHistoryRevealTarget } from "../fileHistory/fileChangeHistoryTypes";
 import {
   buildClaudeBranchChoicePage,
@@ -195,6 +195,11 @@ type StartupSessionSelection = {
   readonly isCurrent?: () => boolean;
   readonly isDisplayed?: () => boolean;
 };
+type ChatPanelNavigationDelivery = {
+  explicit?: true;
+  delivered: boolean;
+  pending?: Promise<boolean>;
+};
 type ChatPanelState = {
   startupSelection?: StartupSessionSelection;
   codexThreadFileOpener?: SessionFileOpener;
@@ -214,6 +219,7 @@ type ChatPanelState = {
   restoreScrollY?: number;
   restoreTopMessageIndex?: number;
   pageSearchSeed?: SessionPageSearchSeed;
+  navigationDelivery?: ChatPanelNavigationDelivery;
   sessionCwd?: string;
   sessionDisplayCwd?: string;
   kind: ChatPanelKind;
@@ -348,6 +354,7 @@ type ChatSessionDataOptions = {
   restoreScrollY?: number;
   restoreSelectedMessageIndex?: number;
   preserveUiState?: boolean;
+  fromSettingsChange?: boolean;
   autoScrollToBottom?: boolean;
   allowUnchangedRenderReuse?: boolean;
   rolloutReplaced?: boolean;
@@ -431,6 +438,8 @@ export class ChatPanelManager implements vscode.Disposable {
   private readonly stateByPanel = new WeakMap<vscode.WebviewPanel, ChatPanelState>();
   private readonly bookmarkTargetsByPanel = new WeakMap<vscode.WebviewPanel, Map<string, BookmarkTarget>>();
   private readonly readyByPanel = new WeakMap<vscode.WebviewPanel, boolean>();
+  private readonly repeatingMessageFoldKeysByPanel = new WeakSet<vscode.WebviewPanel>();
+  private messageFoldShortcutReady = false;
   private readonly imageDataByPanel = new WeakMap<vscode.WebviewPanel, Map<string, SaveableChatImage>>();
   private readonly startupImageRequestsByPanel = new WeakMap<vscode.WebviewPanel, Set<string>>();
   private readonly nativeSourceScopeByPanel = new WeakMap<vscode.WebviewPanel, AntigravitySourceScope>();
@@ -563,6 +572,53 @@ export class ChatPanelManager implements vscode.Disposable {
         },
       }),
     );
+  }
+
+  public registerMessageFoldCommands(subscriptions: vscode.Disposable[]): void {
+    const toggleCommand = "codexHistoryViewer.toggleMessageFold";
+    const initializeShortcut = "initializeMessageFoldShortcut";
+    let reachedHandler = false;
+    subscriptions.push(
+      vscode.commands.registerCommand(toggleCommand, (argument: unknown) => {
+        if (argument === initializeShortcut) {
+          reachedHandler = true;
+          return;
+        }
+        if (this.messageFoldShortcutReady) this.postMessageFoldAction("toggle");
+      }),
+      vscode.commands.registerCommand("codexHistoryViewer.collapseMessage", (context: unknown) => this.postMessageFoldAction("collapse", context)),
+      vscode.commands.registerCommand("codexHistoryViewer.expandMessage", (context: unknown) => this.postMessageFoldAction("expand", context)),
+    );
+    // Activate through the workbench before handling keys, without waiting during extension activation.
+    void vscode.commands.executeCommand("runCommands", {
+      commands: [{ command: toggleCommand, args: [initializeShortcut] }],
+    }).then(() => {
+      this.messageFoldShortcutReady = reachedHandler;
+      if (!reachedHandler) this.logger?.debug("chat message fold shortcut initialization did not reach the handler");
+    }, (error) => {
+      this.logger?.debug(`chat message fold shortcut initialization failed: ${sanitizeDebugError(error)}`);
+    });
+  }
+
+  private postMessageFoldAction(action: "toggle" | "collapse" | "expand", context?: unknown): void {
+    let token: string | undefined;
+    if (action !== "toggle") {
+      if (typeof context !== "object" || context === null ||
+          !("webview" in context) || context.webview !== "codexHistoryViewer.chat" ||
+          !("chvMessageFoldToken" in context) || typeof context.chvMessageFoldToken !== "string" ||
+          !/^[0-9a-f-]{36}$/.test(context.chvMessageFoldToken)) return;
+      token = context.chvMessageFoldToken;
+    }
+    const panel = this.getOpenPanels().find((candidate) => candidate.active && this.readyByPanel.get(candidate));
+    if (!panel || (action === "toggle" && this.repeatingMessageFoldKeysByPanel.has(panel))) return;
+    void panel.webview.postMessage({ type: "messageFoldAction", action, token });
+  }
+
+  public refreshDisplayOptions(): void {
+    const displayOptions = getChatDisplayOptions();
+    for (const panel of this.getOpenPanels()) {
+      if (this.readyByPanel.get(panel)) void panel.webview.postMessage({ type: "chatDisplayOptions", displayOptions });
+    }
   }
 
   public refreshI18n(): void {
@@ -795,7 +851,7 @@ export class ChatPanelManager implements vscode.Disposable {
   public refreshPanels(): void {
     const refresh = (panel: vscode.WebviewPanel): void => {
       if (!this.readyByPanel.get(panel)) return;
-      void this.sendSessionData(panel);
+      void this.sendSessionData(panel, { fromSettingsChange: true });
     };
 
     for (const panel of this.getOpenPanels()) refresh(panel);
@@ -1066,8 +1122,8 @@ export class ChatPanelManager implements vscode.Disposable {
   }
 
   public flushPendingAutoRefreshPanels(): void {
-    if (!vscode.window.state.focused) return;
-    // Retained hidden tabs also need pending updates after window focus returns.
+    if (!canAutoRefreshInWindow()) return;
+    // Retained hidden tabs can also have pending updates.
     for (const panel of this.getOpenPanels()) {
       const state = this.stateByPanel.get(panel);
       if (
@@ -1340,6 +1396,7 @@ export class ChatPanelManager implements vscode.Disposable {
       revealMessageIndex: options.revealMessageIndex,
       revealTarget: options.revealTarget,
       pageSearchSeed: sanitizePageSearchSeed(options.pageSearchSeed),
+      navigationDelivery: { explicit: true, delivered: false },
       sessionCwd: isSameSession ? prevState?.sessionCwd : undefined,
       sessionDisplayCwd: isSameSession ? prevState?.sessionDisplayCwd : undefined,
       kind: options.kind,
@@ -1524,12 +1581,13 @@ export class ChatPanelManager implements vscode.Disposable {
       });
     });
     panel.onDidChangeViewState(() => {
+      if (!panel.active) this.repeatingMessageFoldKeysByPanel.delete(panel);
       this.markPanelActive(panel);
       this.publishViewState(panel);
       const state = this.stateByPanel.get(panel);
       if (
         !this.stableViewLayoutCapablePanels.has(panel) &&
-        vscode.window.state.focused &&
+        canAutoRefreshInWindow() &&
         panel.visible &&
         state?.pendingAutoRefresh &&
         state.autoRefreshMode !== "off" &&
@@ -1649,6 +1707,7 @@ export class ChatPanelManager implements vscode.Disposable {
     const sharedTimeGuideJsUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "media", "sharedTimeGuide.js"),
     );
+    const sharedWordWrapUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "media", "sharedWordWrap.js"));
     const sharedFileKindCssUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "media", "sharedFileKind.css"),
     );
@@ -1750,6 +1809,7 @@ export class ChatPanelManager implements vscode.Disposable {
   <script nonce="${nonce}" src="${shikiBundleUri}"></script>
   <script nonce="${nonce}" src="${sharedTimeGuideJsUri}"></script>
   <script nonce="${nonce}" src="${pageSearchCoreUri}"></script>
+  <script nonce="${nonce}" src="${sharedWordWrapUri}"></script>
   <script nonce="${nonce}" src="${jsUri}"></script>
 </body>
 </html>`;
@@ -1760,6 +1820,13 @@ export class ChatPanelManager implements vscode.Disposable {
     if (!state) return;
 
     const type = typeof msg?.type === "string" ? msg.type : "";
+    if (type === "messageFoldKeyRepeat") {
+      if (this.readyByPanel.get(panel) && typeof msg.repeating === "boolean") {
+        if (msg.repeating && panel.active) this.repeatingMessageFoldKeysByPanel.add(panel);
+        else this.repeatingMessageFoldKeysByPanel.delete(panel);
+      }
+      return;
+    }
     if (type === "setTabMode") {
       const mode = msg.mode;
       const retention = this.buildTabModeState(panel);
@@ -1788,6 +1855,7 @@ export class ChatPanelManager implements vscode.Disposable {
       ? this.reserveSplitResumeInvocation(panel, state, msg, resumeMethod)
       : undefined;
     if (type === "ready") {
+      this.repeatingMessageFoldKeysByPanel.delete(panel);
       this.branchSwitchSequenceByPanel.delete(panel);
       this.branchSwitchClaimedSequenceByPanel.delete(panel);
       this.codexAgentRunNavigationSequenceByPanel.delete(panel);
@@ -2108,6 +2176,9 @@ export class ChatPanelManager implements vscode.Disposable {
             sessionId: undefined,
             sessionInfoRevision: undefined,
             revealMessageIndex,
+            navigationDelivery: { explicit: true, delivered: false },
+            revealTarget: undefined,
+            pageSearchSeed: undefined,
             sessionCwd: undefined,
             sessionDisplayCwd: undefined,
             pathMode: undefined,
@@ -2155,10 +2226,10 @@ export class ChatPanelManager implements vscode.Disposable {
         return;
       }
       case "manageCustomTitle": {
-        const changed = await vscode.commands.executeCommand<boolean>("codexHistoryViewer.manageCustomTitle", {
+        // The title command refreshes the history and open tab titles.
+        await vscode.commands.executeCommand("codexHistoryViewer.manageCustomTitle", {
           fsPath: state.fsPath,
         });
-        if (changed) await this.sendSessionData(panel);
         return;
       }
       case "openLocalFile": {
@@ -3995,13 +4066,7 @@ export class ChatPanelManager implements vscode.Disposable {
       return;
     }
     if (normalizeCacheKey(session.fsPath) === normalizeCacheKey(state.fsPath)) {
-      this.stateByPanel.set(panel, { ...state, revealMessageIndex });
-      this.publishBranchNavigation(panel, claudeSnapshot, generation, false);
-      void postLocalizedMessage(panel.webview, "chat", {
-        type: "branchSwitchSucceeded",
-        requestId: requestSequence,
-        messageIndex: revealMessageIndex,
-      });
+      this.revealBranchMessageInCurrentPanel(panel, state, claudeSnapshot, generation, requestSequence, revealMessageIndex);
       return;
     }
     const switched = await this.switchBranchPanelToSession(
@@ -4159,13 +4224,7 @@ export class ChatPanelManager implements vscode.Disposable {
         fail();
         return;
       }
-      this.stateByPanel.set(panel, { ...state, revealMessageIndex });
-      this.publishBranchNavigation(panel, snapshot, generation, false);
-      void postLocalizedMessage(panel.webview, "chat", {
-        type: "branchSwitchSucceeded",
-        requestId: requestSequence,
-        messageIndex: revealMessageIndex,
-      });
+      this.revealBranchMessageInCurrentPanel(panel, state, snapshot, generation, requestSequence, revealMessageIndex);
       return;
     }
     const switched = await this.switchBranchPanelToSession(
@@ -4183,6 +4242,30 @@ export class ChatPanelManager implements vscode.Disposable {
         messageIndex: revealMessageIndex,
       });
     }
+  }
+
+  private revealBranchMessageInCurrentPanel(
+    panel: vscode.WebviewPanel,
+    state: ChatPanelState,
+    snapshot: BranchNavigationSnapshot,
+    generation: number,
+    requestId: number,
+    messageIndex: number,
+  ): void {
+    const navigationDelivery: ChatPanelNavigationDelivery = { explicit: true, delivered: false };
+    this.stateByPanel.set(panel, {
+      ...state,
+      revealMessageIndex: messageIndex,
+      revealTarget: undefined,
+      pageSearchSeed: undefined,
+      navigationDelivery,
+    });
+    this.publishBranchNavigation(panel, snapshot, generation, false);
+    void this.trackNavigationDelivery(panel, navigationDelivery, postLocalizedMessage(panel.webview, "chat", {
+      type: "branchSwitchSucceeded",
+      requestId,
+      messageIndex,
+    }));
   }
 
   private async switchBranchPanelToSession(
@@ -4218,6 +4301,7 @@ export class ChatPanelManager implements vscode.Disposable {
       fsPath: session.fsPath,
       historySource: session.source,
       revealMessageIndex,
+      navigationDelivery: { explicit: true, delivered: false },
       kind: "branch",
       autoRefreshMode: DEFAULT_CHAT_WEBVIEW_AUTO_REFRESH_MODE,
       pendingAutoRefresh: false,
@@ -4382,6 +4466,7 @@ export class ChatPanelManager implements vscode.Disposable {
         revealMessageIndex: undefined,
         revealTarget: undefined,
         pageSearchSeed: undefined,
+        navigationDelivery: undefined,
         pendingAutoRefresh: false,
       },
       rolloutReplaced: true,
@@ -4708,6 +4793,12 @@ export class ChatPanelManager implements vscode.Disposable {
     const performanceStats = await buildChatPerformanceStats(nextState.fsPath, model);
     statsMs = elapsedMs(statsStartedAt);
     if (!isCurrent()) return false;
+    const navigationDelivery: ChatPanelNavigationDelivery = state.navigationDelivery ?? { delivered: false };
+    if (navigationDelivery.pending) {
+      // Wait for the previous send of this navigation before deciding whether it needs to be retried.
+      await navigationDelivery.pending;
+      if (!isCurrent()) return false;
+    }
     if (options?.validatePreparedState && !await options.validatePreparedState()) return false;
     const finalFileStamp = checkCoreSelection ? await readStartupFileStamp(state.fsPath) : undefined;
     if (!isCurrent()) return false;
@@ -4726,9 +4817,11 @@ export class ChatPanelManager implements vscode.Disposable {
     }
     // An async read must not restore retention captured before a header toggle.
     if (nextState.kind !== "branch") nextState.kind = this.getTabMode(panel) === "temporary" ? "reusable" : "session";
-    const committedState = nextState.pageSearchSeed
-      ? { ...nextState, pageSearchSeed: undefined }
-      : nextState;
+    const committedState: ChatPanelState = {
+      ...nextState,
+      navigationDelivery,
+      pageSearchSeed: navigationDelivery.delivered ? undefined : nextState.pageSearchSeed,
+    };
     this.stateByPanel.set(panel, committedState);
     if (nativeScope) this.nativeSourceScopeByPanel.set(panel, nativeScope);
     else this.nativeSourceScopeByPanel.delete(panel);
@@ -4812,18 +4905,21 @@ export class ChatPanelManager implements vscode.Disposable {
       modelFingerprint &&
       this.deliveredSessionModelFingerprintByPanel.get(panel) === modelFingerprint,
     );
+    const fromDisplayedSettingsChange = options?.fromSettingsChange === true && navigationDelivery.delivered;
+    const pendingExplicitNavigation = navigationDelivery.explicit === true && !navigationDelivery.delivered &&
+      (nextState.revealMessageIndex !== undefined || nextState.revealTarget !== undefined || committedState.pageSearchSeed !== undefined);
     const delivery = postLocalizedMessage(panel.webview, "chat", {
       type: "sessionData",
       ...(reusesDeliveredAutoRefreshModel
         ? { reuseCurrentModel: true }
         : { model: sessionDataModel }),
       ...(modelFingerprint ? { modelFingerprint } : {}),
-      revealMessageIndex: nextState.revealMessageIndex,
-      revealTarget: nextState.revealTarget,
-      restoreScrollY: options?.restoreScrollY,
-      restoreSelectedMessageIndex: options?.restoreSelectedMessageIndex,
-      preserveUiState: options?.preserveUiState === true,
-      autoScrollToBottom: options?.autoScrollToBottom === true,
+      revealMessageIndex: fromDisplayedSettingsChange ? undefined : nextState.revealMessageIndex,
+      revealTarget: fromDisplayedSettingsChange ? undefined : nextState.revealTarget,
+      restoreScrollY: pendingExplicitNavigation ? undefined : options?.restoreScrollY,
+      restoreSelectedMessageIndex: pendingExplicitNavigation ? undefined : options?.restoreSelectedMessageIndex,
+      preserveUiState: options?.preserveUiState === true && !pendingExplicitNavigation,
+      autoScrollToBottom: options?.autoScrollToBottom === true && !pendingExplicitNavigation,
       allowUnchangedRenderReuse: options?.allowUnchangedRenderReuse === true,
       ...(options?.rolloutReplaced ? { rolloutReplaced: true } : {}),
       rolloutNotice: this.buildCodexRolloutNotice(committedState),
@@ -4853,7 +4949,7 @@ export class ChatPanelManager implements vscode.Disposable {
       autoRefreshMode: nextState.autoRefreshMode,
       pathMode: pathModeState.mode,
       pathModeEnabled: pathModeState.enabled,
-      pageSearchSeed: nextState.pageSearchSeed,
+      pageSearchSeed: committedState.pageSearchSeed,
       searchHistoryCandidates: this.getSearchHistoryCandidates(this.resolveSearchHistoryProjectKey(nextState.sessionCwd)),
       savedOpenMessageIndex,
       debugLoggingEnabled: this.logger?.isDebugEnabled() ?? false,
@@ -4867,12 +4963,14 @@ export class ChatPanelManager implements vscode.Disposable {
       toolDisplayMode: config.toolDisplayMode,
       userLongMessageFolding: config.userLongMessageFolding,
       assistantLongMessageFolding: config.assistantLongMessageFolding,
+      displayOptions: getChatDisplayOptions(),
       imageSettings: this.buildImageSettings(config),
       detailMode,
       detailsLoaded: detailMode === "full",
       transitionDirection: options?.transitionDirection,
       codexAgentRunsGenerationBoundary: this.codexAgentRunsGenerationByPanel.get(panel) ?? 0,
     }, { historySource: nextState.historySource });
+    const deliveryResult = this.trackNavigationDelivery(panel, navigationDelivery, delivery);
     this.refreshNativeBookmarks();
     this.logger?.debug(
       formatDebugFields("chatSession send done", {
@@ -4897,7 +4995,7 @@ export class ChatPanelManager implements vscode.Disposable {
       // A no-op transcript refresh must still recover an undelivered companion snapshot.
       this.recoverUndeliveredPagedAgentRuns(panel);
     }
-    const delivered = await delivery;
+    const delivered = await deliveryResult;
     if (delivered && threadOpen && this.stateByPanel.get(panel) === committedState) committedState.pendingCodexThreadOpen = undefined;
     if (nativeScope && (this.stateByPanel.get(panel) !== committedState || !isAntigravitySourceScopeCurrent(nativeScope, getConfig(), getNativeIndex()))) {
       if (this.stateByPanel.get(panel) === committedState) {
@@ -4930,6 +5028,28 @@ export class ChatPanelManager implements vscode.Disposable {
       effectiveLiveActivityAtMs,
     );
     return true;
+  }
+
+  private trackNavigationDelivery(
+    panel: vscode.WebviewPanel,
+    navigation: ChatPanelNavigationDelivery,
+    delivery: Thenable<boolean>,
+  ): Promise<boolean> {
+    const result = Promise.resolve(delivery).then((delivered) => {
+      if (delivered) {
+        navigation.delivered = true;
+        const latestState = this.stateByPanel.get(panel);
+        if (latestState?.navigationDelivery === navigation) latestState.pageSearchSeed = undefined;
+      }
+      return delivered;
+    }, (error) => {
+      this.logger?.debug(`chatSession delivery failed: ${sanitizeDebugError(error)}`);
+      return false;
+    }).finally(() => {
+      if (navigation.pending === result) navigation.pending = undefined;
+    });
+    if (!navigation.delivered) navigation.pending = result;
+    return result;
   }
 
   private beginSessionDataRequest(
@@ -5810,7 +5930,7 @@ export class ChatPanelManager implements vscode.Disposable {
 
   private requestOrDeferLiveExpiryRefresh(panel: vscode.WebviewPanel, state: ChatPanelState): void {
     if (this.stateByPanel.get(panel) !== state || state.autoRefreshMode === "off") return;
-    if (vscode.window.state.focused && this.readyByPanel.get(panel)) {
+    if (canAutoRefreshInWindow() && this.readyByPanel.get(panel)) {
       this.requestAutoRefresh(panel, state.autoRefreshMode);
       return;
     }
@@ -6085,7 +6205,7 @@ export class ChatPanelManager implements vscode.Disposable {
     this.stableViewLayoutReadyPanels.add(panel);
     const latestState = this.stateByPanel.get(panel);
     if (
-      vscode.window.state.focused &&
+      canAutoRefreshInWindow() &&
       latestState?.pendingAutoRefresh &&
       latestState.autoRefreshMode !== "off" &&
       this.readyByPanel.get(panel)
@@ -6102,6 +6222,7 @@ export class ChatPanelManager implements vscode.Disposable {
       type: "viewState",
       visible: panel.visible,
       revision: viewStateRevision,
+      ...(panel.visible ? { displayOptions: getChatDisplayOptions() } : {}),
     });
     void Promise.resolve(viewStateDelivery).then(
       (delivered) => {
@@ -6133,7 +6254,7 @@ export class ChatPanelManager implements vscode.Disposable {
     }
     if (
       !this.readyByPanel.get(panel) ||
-      !vscode.window.state.focused ||
+      !canAutoRefreshInWindow() ||
       (panel.visible &&
         this.stableViewLayoutCapablePanels.has(panel) &&
         !this.stableViewLayoutReadyPanels.has(panel))
@@ -6147,6 +6268,11 @@ export class ChatPanelManager implements vscode.Disposable {
     this.stateByPanel.set(panel, { ...state, pendingAutoRefresh: false });
     void postLocalizedMessage(panel.webview, "chat", { type: "requestReload", mode });
   }
+}
+
+function canAutoRefreshInWindow(): boolean {
+  const { enabled, whenUnfocused } = getAutoRefreshConfig();
+  return enabled && (vscode.window.state.focused || whenUnfocused);
 }
 
 function hasAgentRunsRelation(component: { nodes: readonly { unavailableParent: boolean }[] }): boolean {
@@ -6394,10 +6520,14 @@ function sanitizePageSearchSeed(value: unknown): SessionPageSearchSeed | undefin
     typeof source.preferredMessageIndex === "number" && Number.isFinite(source.preferredMessageIndex)
       ? Math.max(0, Math.floor(source.preferredMessageIndex))
       : undefined;
+  const preferredMatch = typeof preferredMessageIndex === "number"
+    ? sanitizeSessionSearchMatch(source.preferredMatch)
+    : undefined;
   return {
     queryInput,
     caseSensitive: source.caseSensitive === true,
     ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
+    ...(preferredMatch ? { preferredMatch } : {}),
     ...(source.autoOpen === false ? { autoOpen: false } : {}),
     ...((isClaudeProgressId(source.preferredProgressId) || isAntigravityProgressId(source.preferredProgressId) ||
       isClaudeTranscriptNoticeId(source.preferredProgressId)) ? { preferredProgressId: source.preferredProgressId } : {}),

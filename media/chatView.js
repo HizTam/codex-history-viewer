@@ -148,10 +148,8 @@
     '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.75 2h7.5c.4 0 .78.16 1.06.44l1.25 1.25c.28.28.44.66.44 1.06v7.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm0 1.5a.25.25 0 0 0-.25.25v8.5c0 .14.11.25.25.25h8.5a.25.25 0 0 0 .25-.25V5.06L10.94 3.5H10.5v2.25c0 .414-.336.75-.75.75h-4.5a.75.75 0 0 1-.75-.75V3.5h-.75Zm2.25 0V5h3V3.5H6Zm-.25 5h4.5A1.75 1.75 0 0 1 12 10.25v2.25h-1.5v-2.25a.25.25 0 0 0-.25-.25h-4.5a.25.25 0 0 0-.25.25v2.25H4v-2.25C4 9.284 4.784 8.5 5.75 8.5Z"/></svg>';
   const TRASH_ICON_SVG =
     '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.25 1.75h3.5c.69 0 1.25.56 1.25 1.25v.5h2.25a.75.75 0 0 1 0 1.5H12.9l-.62 8.05A1.75 1.75 0 0 1 10.54 14H5.46a1.75 1.75 0 0 1-1.74-1.95L3.1 5H2.75a.75.75 0 0 1 0-1.5H5V3c0-.69.56-1.25 1.25-1.25Zm1.25 5a.75.75 0 0 0-1.5 0v5a.75.75 0 0 0 1.5 0v-5Zm2.5 0a.75.75 0 0 0-1.5 0v5a.75.75 0 0 0 1.5 0v-5ZM6.5 3.5h3V3h-3v.5Zm-1 1.5.61 7.94c.01.03.03.06.07.06h5.08c.04 0 .06-.03.07-.06L11.5 5h-6Z"/></svg>';
-  const PATCH_WRAP_ON_ICON_SVG =
-    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.75 4h10.5a.75.75 0 0 1 0 1.5H5.56l1.22 1.22a.75.75 0 0 1-1.06 1.06L3.22 5.28a.75.75 0 0 1 0-1.06l2.5-2.5a.75.75 0 0 1 1.06 1.06L5.56 4H2.75Zm0 4.5h6.5a2.75 2.75 0 1 1 0 5.5H7.31l1.22 1.22a.75.75 0 1 1-1.06 1.06l-2.5-2.5a.75.75 0 0 1 0-1.06l2.5-2.5a.75.75 0 1 1 1.06 1.06L7.31 12.5h1.94a1.25 1.25 0 0 0 0-2.5h-6.5a.75.75 0 0 1 0-1.5Z"/></svg>';
-  const PATCH_WRAP_OFF_ICON_SVG =
-    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.75 4h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 3.25h10.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5Zm0 3.25h8.7l-1.2-1.2a.75.75 0 1 1 1.06-1.06l2.47 2.47a.75.75 0 0 1 0 1.06l-2.47 2.47a.75.75 0 0 1-1.06-1.06l1.2-1.2h-8.7a.75.75 0 0 1 0-1.5Z"/></svg>';
+  const CODE_LINE_NUMBERS_ICON_SVG =
+    '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4 5 3 3-3 3m5-6 3 3-3 3"/></svg>';
   const PATCH_JUMP_ICON_SVG =
     '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.75 2h5.5a.75.75 0 0 1 0 1.5h-5.5a.25.25 0 0 0-.25.25v8.5c0 .14.11.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.75.75 0 0 1 1.5 0v5.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm4.72 1.22a.75.75 0 0 1 .53-.22h4.25a.75.75 0 0 1 .75.75V8a.75.75 0 0 1-1.5 0V5.56L8.78 9.28a.75.75 0 1 1-1.06-1.06l3.72-3.72H9a.75.75 0 0 1-.53-1.28Z"/></svg>';
   const DETAILS_ON_ICON_SVG =
@@ -450,6 +448,16 @@
     listening: false,
   };
   let expandedMessageIndexes = new Set();
+  const manuallyCollapsedMessageIndexes = new Set();
+  const messageFolds = new WeakMap();
+  let messageFoldContext = null;
+  let middleClickMessageFold = null;
+  let messageFoldKeyRepeating = false;
+  let middleClickMessageFolding = false;
+  let codeBlockLineNumbers = false;
+  let codeBlockWordWrap = false;
+  let terminalOutputWordWrap = true;
+  const codeBlockDisplays = new WeakMap();
   let expandedClaudeProgressIds = new Set();
   let expandedClaudeVoiceCallIds = new Set();
   let claudeVoiceCallSessionKey = "";
@@ -484,7 +492,7 @@
   let pageSearchTemporaryAttachmentDetailKeys = new Set();
   let expandedUsageCardKeys = new Set();
   let wideTimelineCardKeys = new Set();
-  let wrappedPatchHunkKeys = new Set();
+  const patchHunkWrapOverrides = new Map();
   let isPinned = false;
   let bookmarkedKeys = new Set();
   let nativeBookmarkedKeys = new Set();
@@ -1026,6 +1034,18 @@
     });
   });
 
+  document.addEventListener("pointerdown", clearMessageFoldContext, true);
+  document.addEventListener("contextmenu", prepareMessageFoldContext, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.isTrusted) publishMessageFoldKeyRepeat(event.repeat);
+  }, true);
+  window.addEventListener("blur", () => publishMessageFoldKeyRepeat(false));
+  document.addEventListener("mousedown", handleMessageFoldMiddleDown);
+  timelineEl.addEventListener("auxclick", handleMessageFoldMiddleClick);
+  timelineEl.addEventListener("dblclick", handleMessageFoldDoubleClick);
+  timelineEl.addEventListener("click", handleCodeDisplayClick, true);
+  document.addEventListener("copy", handleCodeSelectionCopy);
+
   window.addEventListener("keydown", handleMermaidPaneKeydown, true);
 
   document.addEventListener("keydown", (event) => {
@@ -1070,6 +1090,14 @@
 
   window.addEventListener("message", (event) => {
     const msg = localization.receive(event.data);
+    if (msg.type === "messageFoldAction") {
+      runMessageFoldAction(msg.action, msg.token);
+      return;
+    }
+    if (msg.type === "chatDisplayOptions") {
+      applyChatDisplayOptions(msg.displayOptions, true);
+      return;
+    }
     if (msg.type === "nativeSourceUnavailable") {
       i18n = msg.i18n || i18n;
       let notice = document.getElementById("nativeSourceUnavailable");
@@ -1109,6 +1137,7 @@
         pauseVisibleLayoutWork();
       } else if (msg.visible === true) {
         hostViewVisible = true;
+        applyChatDisplayOptions(msg.displayOptions, true);
         scheduleVisibleLayoutResume();
       }
       debugVisibleLayout("viewState", { receivedRevision: revision, visible: msg.visible === true });
@@ -1377,7 +1406,6 @@
       const prevExpandedProtocolContextKeys = new Set(expandedProtocolContextKeys);
       const prevExpandedUsageCardKeys = new Set(expandedUsageCardKeys);
       const prevWideTimelineCardKeys = new Set(wideTimelineCardKeys);
-      const prevWrappedPatchHunkKeys = new Set(wrappedPatchHunkKeys);
       const previousSessionInfoSnapshot = sessionInfoSnapshot;
       const previousResumeToolbarPresentationKey = buildResumeToolbarPresentationKey();
       const previousIsPinned = isPinned;
@@ -1395,6 +1423,9 @@
         (previousModelPath && nextModelPath && previousModelPath !== nextModelPath) ||
         (previousModelIdentity && nextModelIdentity && previousModelIdentity !== nextModelIdentity)
       );
+      const sameSession = !sessionChanged && previousModelIdentity !== "" && previousModelIdentity === nextModelIdentity;
+      const messageSearchSeed = typeof msg.revealMessageIndex === "number" &&
+        pageSearchSeed?.preferredMessageIndex === msg.revealMessageIndex ? pageSearchSeed : null;
       const restoresReplacedRollout = Boolean(
         msg.rolloutReplaced === true && sessionChanged &&
         previousModelIdentity.startsWith("id:codex:") && previousModelIdentity === nextModelIdentity
@@ -1486,6 +1517,7 @@
         sessionChanged,
         transitionDirection,
       });
+      applyChatDisplayOptions(msg.displayOptions, reusedSessionDataRender);
       debugChatOpenPosition("sessionData", {
         session: getDebugSessionName(nextModelPath),
         mode: chatOpenPosition,
@@ -1509,6 +1541,11 @@
             ? revealTarget.messageIndex
           : null;
       expandedMessageIndexes = shouldPreserveUiState ? prevExpandedMessageIndexes : new Set();
+      // These choices belong to the session even when a settings change resets other view state.
+      if (!sameSession) {
+        manuallyCollapsedMessageIndexes.clear();
+        patchHunkWrapOverrides.clear();
+      }
       const validProgressIds = new Set(model.items.filter((item) => item.type === "claudeProgress").map((item) => item.progressId));
       expandedClaudeProgressIds = new Set([...expandedClaudeProgressIds].filter((id) => validProgressIds.has(id)));
       const voiceSessionKey = model?.meta?.historySource === "claude" ? String(model.identityKey || model.fsPath || "").slice(0, 32768) : "";
@@ -1553,8 +1590,7 @@
       expandedProtocolContextKeys = shouldPreserveUiState ? prevExpandedProtocolContextKeys : new Set();
       expandedUsageCardKeys = shouldPreserveUiState ? prevExpandedUsageCardKeys : new Set();
       wideTimelineCardKeys = shouldPreserveUiState ? prevWideTimelineCardKeys : new Set();
-      wrappedPatchHunkKeys = shouldPreserveUiState ? prevWrappedPatchHunkKeys : new Set();
-      if (!shouldPreserveUiState && typeof msg.revealMessageIndex === "number") {
+      if (!shouldPreserveUiState && typeof msg.revealMessageIndex === "number" && !messageSearchSeed) {
         expandedMessageIndexes.add(msg.revealMessageIndex);
       }
       if (!shouldPreserveUiState && revealTarget) {
@@ -1653,7 +1689,7 @@
       } else if (revealTarget) {
         revealPatchTarget(revealTarget, createRestoreCompletion().callback);
       } else if (typeof msg.revealMessageIndex === "number") {
-        revealMessage(msg.revealMessageIndex, createRestoreCompletion().callback);
+        revealMessage(msg.revealMessageIndex, createRestoreCompletion().callback, messageSearchSeed);
       } else if (chatOpenPosition === "top") {
         debugChatOpenPosition("restoreTop", { reason: "mode", session: getDebugSessionName(nextModelPath) });
         restoreScroll(0, createRestoreCompletion().callback);
@@ -8831,6 +8867,7 @@
       }
       if (reveal) {
         if (requestPageSearchRevealRender(activeResult, safeIndex, options)) return;
+        showClippedMessageSearchMatch(activeTarget, getPageSearchResultMarks(activeResult));
         const terminalCard = activeTarget.closest("details.terminalOutputCard");
         if (terminalCard instanceof HTMLDetailsElement) terminalCard.open = true;
         activeTarget.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
@@ -8846,6 +8883,75 @@
     const marks = getPageSearchResultMarks(result);
     if (marks.length > 0) return marks[0];
     return result?.revealElement instanceof HTMLElement ? result.revealElement : null;
+  }
+
+  function showClippedMessageSearchMatch(target, marks) {
+    const clippedBody = target.closest(".messageBody-collapsed");
+    if (!clippedBody) return;
+    const withinPreview = getMessageSearchPreviewBounds(clippedBody);
+    const parts = marks.length > 0 ? marks : [target];
+    if (parts.some(part => !isReadableSearchRect(part.getBoundingClientRect(), withinPreview))) {
+      const card = getMessageFoldCard(clippedBody);
+      if (card) applyMessageFold(card, true, { revealSearchMatch: true });
+    }
+  }
+
+  function getMessageSearchPreviewBounds(body) {
+    const bounds = body.getBoundingClientRect();
+    const fade = body.querySelector(":scope > .messageBodyFade");
+    return {
+      top: bounds.top,
+      bottom: fade ? Math.min(bounds.bottom, fade.getBoundingClientRect().top) : bounds.bottom,
+    };
+  }
+
+  function isReadableSearchRect(rect, bounds) {
+    return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+  }
+
+  function* getMessageSearchMatchRanges(body, query) {
+    const core = getPageSearchCore();
+    if (!core) return;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const candidate = node instanceof Text
+          ? shouldAcceptPageSearchTextNode(node)
+          : core.getTextUnit(node) && shouldAcceptPageSearchElement(node);
+        return candidate ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    const textRange = document.createRange();
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node instanceof Text) {
+        for (const match of query.findAll(node.data)) {
+          textRange.setStart(node, match.start);
+          textRange.setEnd(node, match.start + match.length);
+          yield [textRange];
+        }
+      } else {
+        const matches = query.findAll(core.getTextUnit(node).sourceText);
+        if (matches.length) yield* (core.getTextUnitMatchRanges(node, matches) || []);
+      }
+    }
+  }
+
+  function hasReadableMessageSearchMatch(body, seed) {
+    const query = compilePageSearchQuery(seed.queryInput, seed.caseSensitive);
+    if (!query) return false;
+    const bounds = getMessageSearchPreviewBounds(body);
+    const preferred = seed.preferredMatch;
+    let count = 0;
+    let preferredVisible = false;
+    for (const ranges of getMessageSearchMatchRanges(body, query)) {
+      const visible = ranges.length > 0 && ranges.every(range => isReadableSearchRect(range.getBoundingClientRect(), bounds));
+      if (!preferred && visible) return true;
+      if (preferred?.ordinal === count) preferredVisible = visible;
+      count += 1;
+      if (preferred && count > preferred.count) return false;
+    }
+    // Indexed and rendered text can differ. Reveal the message if the chosen hit cannot be resolved.
+    return preferredVisible && preferred.count <= 8 && preferred.count === count;
   }
 
   function getPageSearchResultMarks(result) {
@@ -9696,13 +9802,15 @@
     }
   }
 
-  function render() {
+  function render({ refreshPageSearch = true } = {}) {
     if (renderDepth > 0) {
       requestRenderAfterCurrent();
       return;
     }
     renderDepth += 1;
     try {
+    clearMessageFoldContext();
+    middleClickMessageFold = null;
     hideTurnQuotaTooltip();
     closeBranchOccurrenceMenu();
     if (lazyImageObserver) lazyImageObserver.disconnect();
@@ -9938,8 +10046,9 @@
     updateTimeGuide({ afterPaint: true, rebuildItems: true });
     scheduleStickyUserOverlayUpdate();
     syncPageSearchRoleFilters({ reset: false });
-    if (isPageSearchOpen()) refreshPageSearchResults(consumePendingPageSearchRefreshOptions());
-    else {
+    if (isPageSearchOpen()) {
+      if (refreshPageSearch) refreshPageSearchResults(consumePendingPageSearchRefreshOptions());
+    } else {
       renderPageSearchResults();
       updatePageSearchStatus();
     }
@@ -12316,6 +12425,7 @@
       const update = expanded => { if (setAntigravityThinkingExpanded(details, expanded)) schedulePageSearchRefresh({ preserveIndex: true, reveal: false }); };
       summary.addEventListener("click", event => { if (!event.defaultPrevented) { event.preventDefault(); update(!details.open); } });
       details.append(summary, body); details.addEventListener("toggle", () => update(details.open)); card.appendChild(details);
+      registerDetailsMessageFold(card, details, (expanded) => setAntigravityThinkingExpanded(details, expanded));
     } else if (item.body) card.appendChild(body);
     row.appendChild(card); return row;
   }
@@ -12491,6 +12601,7 @@
       details.appendChild(body);
       details.addEventListener("toggle", () => updateExpanded(details.open));
       card.appendChild(details);
+      registerDetailsMessageFold(card, details, (expanded) => setClaudeThinkingExpanded(details, expanded));
     } else if (item.body) card.appendChild(body);
     row.appendChild(card);
     return row;
@@ -12602,6 +12713,9 @@
       details.classList.add("crossSessionMessageDetails");
       details.lastElementChild.replaceWith(body);
       card.appendChild(details);
+      registerDetailsMessageFold(card, details, (expanded) => setAttachmentDetailsExpanded(
+        details, normalizeAttachmentDetailKey(details.dataset.attachmentDetailKey), expanded,
+      ));
     } else if (item.type === "taskNotification" && item.presentation && Array.isArray(item.presentation.entries) && item.presentation.entries.length) {
       const presentation = item.presentation;
       for (const [index, entry] of presentation.entries.slice(0, 16).entries()) {
@@ -12713,7 +12827,8 @@
     card.appendChild(summary);
 
     const output = typeof item.output === "string" ? item.output : "";
-    card.appendChild(el("pre", { className: "systemEventOutput", textContent: output }));
+    appendTerminalCodeOutput(card, output);
+    registerDetailsMessageFold(card, card);
     row.appendChild(card);
     return row;
   }
@@ -12733,10 +12848,13 @@
     card.id = `msg-${messageIndex}`;
     card.dataset.messageIndex = String(messageIndex);
     card.open = expandedMessageIndexes.has(messageIndex);
-    card.addEventListener("toggle", () => {
-      if (card.open) expandedMessageIndexes.add(messageIndex);
+    const setExpanded = (expanded) => {
+      if (!timelineEl.contains(card)) return;
+      card.open = expanded;
+      if (expanded) expandedMessageIndexes.add(messageIndex);
       else expandedMessageIndexes.delete(messageIndex);
-    });
+    };
+    card.addEventListener("toggle", () => setExpanded(card.open));
     applyTimelineCardWidthState(card, cardKey);
     const summary = el("summary", { className: "systemEventSummary systemEventSummary-expandable" });
     const disclosure = el("span", { className: "systemEventDisclosure", textContent: "›" });
@@ -12766,11 +12884,12 @@
     card.appendChild(summary);
     fields.forEach(([, label], index) => {
       card.appendChild(el("div", { className: "terminalOutputLabel", textContent: getSafeUiText(label, "") }));
-      card.appendChild(el("pre", { className: "systemEventOutput", textContent: values[index] }));
+      appendTerminalCodeOutput(card, values[index]);
     });
     if (item.truncated === true || fields.some(([key], index) => item[key].length > values[index].length)) {
       card.appendChild(el("div", { className: "systemEventDescription", textContent: getSafeUiText(i18n.terminalOutputTruncated, localization.defaults.terminalOutputTruncated) }));
     }
+    registerDetailsMessageFold(card, card, setExpanded);
     row.appendChild(card);
     return row;
   }
@@ -12906,6 +13025,7 @@
     }
     actions.appendChild(createTimelineCardWidthButton(cardKey, card));
     card.appendChild(actions);
+    registerDetailsMessageFold(card, details, (expanded) => setClaudeVoiceCallExpanded(details, expanded));
     row.appendChild(card);
     return row;
   }
@@ -12930,11 +13050,14 @@
 
     const details = el("details", { className: "protocolContextDetails" });
     details.open = expandedProtocolContextKeys.has(cardKey);
-    details.addEventListener("toggle", () => {
-      if (details.open) expandedProtocolContextKeys.add(cardKey);
+    const setExpanded = (expanded) => {
+      if (!timelineEl.contains(details)) return;
+      details.open = expanded;
+      if (expanded) expandedProtocolContextKeys.add(cardKey);
       else expandedProtocolContextKeys.delete(cardKey);
       updateTimeGuide({ afterPaint: true, rebuildItems: true });
-    });
+    };
+    details.addEventListener("toggle", () => setExpanded(details.open));
 
     const summary = el("summary", { className: "protocolContextSummary" });
     const summaryText = el("span", { className: "protocolContextSummaryText" });
@@ -12967,6 +13090,7 @@
     });
     actions.appendChild(copyButton);
     card.appendChild(actions);
+    registerDetailsMessageFold(card, details, setExpanded);
 
     row.appendChild(card);
     return row;
@@ -13049,9 +13173,6 @@
       : textToRender;
     const collapseState = resolveMessageCollapseState(item, role, collapseText);
     const body = el("div", { className: `messageBody messageBody-${role}` });
-    if (collapseState.canCollapse && collapseState.collapsed) {
-      body.classList.add("messageBody-collapsed", `messageBody-collapsed-${role}`);
-    }
 
     if (attachments.length > 0) {
       body.appendChild(renderMessageAttachments(attachments, item));
@@ -13091,19 +13212,43 @@
       }
       body.appendChild(content);
     }
-    if (collapseState.canCollapse && collapseState.collapsed) {
-      body.appendChild(el("div", { className: "messageBodyFade", "aria-hidden": "true" }));
-    }
     bubble.appendChild(body);
 
     if (collapseState.canCollapse) {
       const expandRow = el("div", { className: "messageExpandRow" });
       const expandBtn = el("button", { type: "button", className: "messageExpandBtn" });
-      expandBtn.textContent = collapseState.collapsed ? i18n.showMore || localization.defaults.showMore : i18n.showLess || localization.defaults.showLess;
+      const fade = el("div", { className: "messageBodyFade" });
+      fade.setAttribute("aria-hidden", "true");
+      body.id = `message-body-${item.messageIndex}`;
+      expandBtn.setAttribute("aria-controls", body.id);
+      const messageIndex = item.messageIndex;
+      const manual = collapseState.manual;
+      const expanded = () => isMessageFoldExpanded(messageIndex, manual);
+      const update = (nextExpanded) => {
+        if (manual) {
+          if (nextExpanded) manuallyCollapsedMessageIndexes.delete(messageIndex);
+          else manuallyCollapsedMessageIndexes.add(messageIndex);
+        } else if (nextExpanded) {
+          expandedMessageIndexes.add(messageIndex);
+        } else {
+          expandedMessageIndexes.delete(messageIndex);
+        }
+        body.classList.toggle("messageBody-collapsed", !nextExpanded);
+        body.classList.toggle(`messageBody-collapsed-${role}`, !nextExpanded);
+        if (nextExpanded) {
+          fade.remove();
+        } else {
+          body.scrollTop = 0;
+          body.appendChild(fade);
+        }
+        syncStickyUserToggle(expandBtn, nextExpanded);
+      };
+      update(!collapseState.collapsed);
+      registerMessageFold(bubble, metaLine, expandBtn, expanded, update, body);
       expandBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        toggleMessageExpansion(item.messageIndex, collapseState.collapsed);
+        applyMessageFold(bubble, !expanded());
       });
       expandRow.appendChild(expandBtn);
       bubble.appendChild(expandRow);
@@ -13923,27 +14068,7 @@
     const toggle = (event) => {
       event.preventDefault();
       event.stopPropagation();
-      const applyToggle = () => {
-        const nextOpen = !details.open;
-        details.open = nextOpen;
-        if (!normalizedKey) return true;
-        const beforePersistent = expandedAttachmentDetails.has(normalizedKey);
-        const beforeTemporary = pageSearchTemporaryAttachmentDetailKeys.has(normalizedKey);
-        const suppressTemporary = isPageSearchOpen();
-        if (nextOpen) {
-          pageSearchSuppressedTemporaryAttachmentDetailKeys.delete(normalizedKey);
-          expandedAttachmentDetails.add(normalizedKey);
-        } else {
-          expandedAttachmentDetails.delete(normalizedKey);
-          pageSearchTemporaryAttachmentDetailKeys.delete(normalizedKey);
-          if (suppressTemporary) pageSearchSuppressedTemporaryAttachmentDetailKeys.add(normalizedKey);
-          if (pageSearchTemporaryAttachmentDetailKeys.size === 0) {
-            pageSearchTemporaryAttachmentExpansionActive = false;
-          }
-        }
-        return beforePersistent !== expandedAttachmentDetails.has(normalizedKey)
-          || beforeTemporary !== pageSearchTemporaryAttachmentDetailKeys.has(normalizedKey);
-      };
+      const applyToggle = () => setAttachmentDetailsExpanded(details, normalizedKey, !details.open);
       if (isPageSearchOpen()) {
         withPageSearchContentMutation(applyToggle, {
           refreshImmediately: true,
@@ -13954,6 +14079,24 @@
       }
     };
     summary.addEventListener("click", toggle);
+  }
+
+  function setAttachmentDetailsExpanded(details, key, expanded) {
+    details.open = expanded;
+    if (!key) return true;
+    const beforePersistent = expandedAttachmentDetails.has(key);
+    const beforeTemporary = pageSearchTemporaryAttachmentDetailKeys.has(key);
+    if (expanded) {
+      pageSearchSuppressedTemporaryAttachmentDetailKeys.delete(key);
+      expandedAttachmentDetails.add(key);
+    } else {
+      expandedAttachmentDetails.delete(key);
+      pageSearchTemporaryAttachmentDetailKeys.delete(key);
+      if (isPageSearchOpen()) pageSearchSuppressedTemporaryAttachmentDetailKeys.add(key);
+      if (pageSearchTemporaryAttachmentDetailKeys.size === 0) pageSearchTemporaryAttachmentExpansionActive = false;
+    }
+    return beforePersistent !== expandedAttachmentDetails.has(key)
+      || beforeTemporary !== pageSearchTemporaryAttachmentDetailKeys.has(key);
   }
 
   function getTaskNotificationStatusLabel(status) {
@@ -14763,10 +14906,21 @@
       return { canCollapse: false, collapsed: false };
     }
     if (!canCollapseMessage(role, text, foldingMode)) return { canCollapse: false, collapsed: false };
+    const manual = foldingMode === "manual";
     return {
       canCollapse: true,
-      collapsed: !expandedMessageIndexes.has(item.messageIndex),
+      collapsed: !isMessageFoldExpanded(item.messageIndex, manual),
+      manual,
     };
+  }
+
+  function isMessageFoldExpanded(messageIndex, manual) {
+    return manual ? !manuallyCollapsedMessageIndexes.has(messageIndex) : expandedMessageIndexes.has(messageIndex);
+  }
+
+  function expandMessageForReveal(messageIndex) {
+    expandedMessageIndexes.add(messageIndex);
+    manuallyCollapsedMessageIndexes.delete(messageIndex);
   }
 
   function canCollapseMessage(role, text, foldingMode) {
@@ -14776,7 +14930,7 @@
     const lineCount = countMessageLines(normalizedText);
     const charCount = normalizedText.length;
     const hasCodeFence = normalizedText.includes("```");
-    const useCompactThreshold = foldingMode === "always";
+    const useCompactThreshold = foldingMode === "always" || foldingMode === "manual";
     if (role === "user") {
       return useCompactThreshold
         ? charCount > 240 || lineCount > 5 || (hasCodeFence && lineCount > 4)
@@ -14791,19 +14945,152 @@
     return String(text || "").replace(/\r\n/g, "\n").split("\n").length;
   }
 
-  function toggleMessageExpansion(messageIndex, expand) {
-    if (typeof messageIndex !== "number") return;
-    const changed = withPageSearchContentMutation(() => {
-      const before = expandedMessageIndexes.has(messageIndex);
-      if (expand) expandedMessageIndexes.add(messageIndex);
-      else expandedMessageIndexes.delete(messageIndex);
-      return before !== expandedMessageIndexes.has(messageIndex);
-    });
-    if (!changed) return;
-    render();
-    if (typeof selectedMessageIndex === "number") restoreHighlight(selectedMessageIndex);
-    const target = document.getElementById(`msg-${messageIndex}`);
-    if (target) target.scrollIntoView({ block: "nearest" });
+  function registerMessageFold(card, header, control, isExpanded, setExpanded, body) {
+    card.dataset.messageFold = "true";
+    card.tabIndex = -1;
+    messageFolds.set(card, { header, control, isExpanded, setExpanded, body });
+  }
+
+  function registerDetailsMessageFold(card, details, setExpanded = (expanded) => { details.open = expanded; }) {
+    const summary = details.querySelector(":scope > summary");
+    registerMessageFold(card, summary, summary, () => details.open, setExpanded, details);
+  }
+
+  function getMessageFoldCard(node) {
+    const element = node instanceof Element ? node : node?.parentElement;
+    const card = element?.closest("[data-message-fold]");
+    return card && timelineEl.contains(card) && card.getClientRects().length > 0 ? card : null;
+  }
+
+  function canUseMessageFold(element) {
+    return !branchOverlayOpen && !agentRunsOverlayOpen && !isImagePreviewOpen() &&
+      !element?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
+  }
+
+  function clearMessageFoldContext() {
+    if (messageFoldContext) delete messageFoldContext.card.dataset.vscodeContext;
+    messageFoldContext = null;
+  }
+
+  function publishMessageFoldKeyRepeat(repeating) {
+    if (messageFoldKeyRepeating === repeating) return;
+    messageFoldKeyRepeating = repeating;
+    // Send only the repeat state before the key event bubbles to VS Code's shortcut dispatcher.
+    vscode.postMessage({ type: "messageFoldKeyRepeat", repeating });
+  }
+
+  function prepareMessageFoldContext(event) {
+    clearMessageFoldContext();
+    if (!(event.target instanceof Element) || event.defaultPrevented || !canUseMessageFold(event.target)) return;
+    const card = getMessageFoldCard(event.target);
+    const fold = messageFolds.get(card);
+    if (!fold) return;
+    const token = crypto.randomUUID();
+    const action = fold.isExpanded() ? "collapse" : "expand";
+    messageFoldContext = { card, token, action };
+    card.dataset.vscodeContext = JSON.stringify({ chvMessageFoldAction: action, chvMessageFoldToken: token });
+  }
+
+  function runMessageFoldAction(action, token) {
+    if (action === "toggle") {
+      const active = document.activeElement;
+      if (!document.hasFocus() || !canUseMessageFold(active) || active?.closest("#pageSearchBar")) return;
+      const selection = window.getSelection();
+      const focusedCard = getMessageFoldCard(active);
+      const card = selection && !selection.isCollapsed ? getMessageFoldCard(selection.anchorNode) : focusedCard;
+      if (!card || selection && !selection.isCollapsed &&
+          (getMessageFoldCard(selection.focusNode) !== card || focusedCard && focusedCard !== card)) return;
+      // An unrelated focused control must not act on an older text selection.
+      if (!focusedCard && active && active !== document.body && active !== getScrollRoot()) return;
+      const fold = messageFolds.get(card);
+      if (fold) applyMessageFold(card, !fold.isExpanded(), { restoreFocus: true });
+      return;
+    }
+    const context = messageFoldContext;
+    if (!context || token !== context.token || action !== context.action) return;
+    clearMessageFoldContext();
+    if (canUseMessageFold()) applyMessageFold(context.card, action === "expand");
+  }
+
+  function getMessageFoldPointerCard(event, excludedTargets) {
+    const target = event.target;
+    if (event.defaultPrevented || !(target instanceof Element) || !canUseMessageFold(target) ||
+        target.closest(excludedTargets)) return null;
+    return getMessageFoldCard(target);
+  }
+
+  const messageFoldInteractiveTargets = "a, button, summary, label, img, video, audio, [role='button'], [role='link']";
+  const middleClickFoldExcludedTargets = `${messageFoldInteractiveTargets}, pre, code, .codeBlock`;
+
+  function handleMessageFoldMiddleDown(event) {
+    middleClickMessageFold = null;
+    if (event.button !== 1 || !middleClickMessageFolding || window.getSelection()?.isCollapsed === false) return;
+    const card = getMessageFoldPointerCard(event, middleClickFoldExcludedTargets);
+    if (!card) return;
+    // Cancel the browser's autoscroll only on a surface that accepts this gesture.
+    event.preventDefault();
+    middleClickMessageFold = card;
+  }
+
+  function handleMessageFoldMiddleClick(event) {
+    if (event.button !== 1) return;
+    const pressedCard = middleClickMessageFold;
+    middleClickMessageFold = null;
+    if (!middleClickMessageFolding || !pressedCard || window.getSelection()?.isCollapsed === false ||
+        getMessageFoldPointerCard(event, middleClickFoldExcludedTargets) !== pressedCard) return;
+    const fold = messageFolds.get(pressedCard);
+    if (!fold) return;
+    event.preventDefault();
+    applyMessageFold(pressedCard, !fold.isExpanded());
+  }
+
+  function handleMessageFoldDoubleClick(event) {
+    if (event.button !== 0) return;
+    const card = getMessageFoldPointerCard(event, messageFoldInteractiveTargets);
+    const fold = messageFolds.get(card);
+    if (!fold || fold.isExpanded()) return;
+    // Chromium can select the nearest word even when the pointer is in empty space.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0 &&
+        Array.from(selection.getRangeAt(0).getClientRects()).some(rect =>
+          event.clientX >= rect.left && event.clientX <= rect.right &&
+          event.clientY >= rect.top && event.clientY <= rect.bottom)) return;
+    applyMessageFold(card, true);
+  }
+
+  function applyMessageFold(card, expand, options = {}) {
+    if (getMessageFoldCard(card) !== card) return;
+    const fold = messageFolds.get(card);
+    if (!fold || fold.isExpanded() === expand) return;
+    const root = getScrollRoot();
+    const previousTop = fold.header.getBoundingClientRect().top;
+    const active = document.activeElement;
+    const moveFocus = !expand && active !== fold.control && fold.body?.contains(active);
+    if (options.revealSearchMatch) {
+      // The search already owns the active marks and will scroll to the result.
+      fold.setExpanded(expand);
+    } else {
+      withPageSearchContentMutation(() => {
+        fold.setExpanded(expand);
+        return true;
+      });
+    }
+    if (moveFocus || options.restoreFocus && !card.contains(active)) {
+      fold.control.focus({ preventScroll: true });
+    }
+    if (!options.revealSearchMatch) {
+      const headerRect = fold.header.getBoundingClientRect();
+      const viewport = root.getBoundingClientRect();
+      if (!expand && (headerRect.top < viewport.top || headerRect.bottom > viewport.bottom)) {
+        fold.header.scrollIntoView({ block: "nearest", inline: "nearest" });
+      } else if (previousTop >= viewport.top && previousTop < viewport.bottom) {
+        root.scrollTop += headerRect.top - previousTop;
+      }
+    }
+    updateTimeGuide({ afterPaint: true });
+    scheduleStickyUserOverlayUpdate();
+    updateRunningTurnFallbackVisibility();
+    persistRestoreState();
   }
 
   function getAntigravityChangedFileCountText(count, incomplete) {
@@ -15574,25 +15861,26 @@
       return;
     }
 
-    let pendingHunks = hunks.length;
-    const finalizeIfDone = () => {
-      pendingHunks -= 1;
-      if (pendingHunks <= 0) finalizeDeferredPatchEntryBody(body, entry);
-    };
-
-    hunks.forEach((hunk, hunkIndex) => {
-      enqueueDeferredRender({
-        key: `${buildDeferredPatchBodyKey(entry)}:hunk:${hunkIndex}`,
-        generation: deferredRenderGeneration,
-        element: body,
-        render: () => {
-          if (!isPatchBodyRenderable(body, details)) return;
-          const hunkEl = renderPatchHunk(entry, hunk, entryLanguage, hunkIndex);
+    let nextHunkIndex = 0;
+    enqueueDeferredRender({
+      key: `${buildDeferredPatchBodyKey(entry)}:hunks`,
+      generation: deferredRenderGeneration,
+      element: body,
+      render: (deadline) => {
+        if (!isPatchBodyRenderable(body, details)) return false;
+        const appendedHunks = [];
+        do {
+          const hunkEl = renderPatchHunk(entry, hunks[nextHunkIndex], entryLanguage, nextHunkIndex);
           body.appendChild(hunkEl);
-          syncPatchHunkLayout(hunkEl);
-          finalizeIfDone();
-        },
-      });
+          appendedHunks.push(hunkEl);
+          nextHunkIndex += 1;
+        } while (nextHunkIndex < hunks.length && performance.now() < deadline);
+
+        globalThis.CHVWordWrap.alignDiffHunks(appendedHunks);
+        if (nextHunkIndex < hunks.length) return true;
+        finalizeDeferredPatchEntryBody(body, entry);
+        return false;
+      },
     });
   }
 
@@ -15607,7 +15895,7 @@
     body.style.removeProperty("min-height");
     rememberPatchBodyHeight(body, entry);
     // Page-search re-indexing after the diff paints is handled by runDeferredRenderItem,
-    // which wraps every deferred hunk render in beginPageSearchContentMutation +
+    // which wraps each deferred render batch in beginPageSearchContentMutation +
     // dispatchPageSearchContentMutationRefresh; no separate refresh is scheduled here.
   }
 
@@ -15660,13 +15948,13 @@
     return deferredPatchObserver;
   }
 
-  function enqueueDeferredRender(item) {
+  function enqueueDeferredRender(item, schedule = true) {
     if (!item || typeof item.key !== "string" || !item.key) return;
     if (item.generation !== deferredRenderGeneration) return;
     if (deferredRenderKeys.has(item.key)) return;
     deferredRenderKeys.add(item.key);
     deferredRenderQueue.push(item);
-    scheduleDeferredRenderWork();
+    if (schedule) scheduleDeferredRenderWork();
   }
 
   function resetDeferredRenderWork(options = {}) {
@@ -15734,7 +16022,7 @@
 
       const measurement = measureDeferredRenderHeight(item.element);
       try {
-        runDeferredRenderItem(item);
+        if (runDeferredRenderItem(item, deadline) === true) enqueueDeferredRender(item, false);
       } catch (error) {
         console.error("Deferred render failed.", error);
       }
@@ -15782,19 +16070,18 @@
     if (delta !== 0) measurement.root.scrollTop += delta;
   }
 
-  function runDeferredRenderItem(item) {
-    if (!isPageSearchOpen()) {
-      item.render();
-      return;
-    }
+  function runDeferredRenderItem(item, deadline) {
+    if (!isPageSearchOpen()) return item.render(deadline);
     const previousRevision = beginPageSearchContentMutation();
+    let hasMore;
     try {
-      item.render();
+      hasMore = item.render(deadline);
     } catch (error) {
       cancelPageSearchContentMutation(previousRevision);
       throw error;
     }
     dispatchPageSearchContentMutationRefresh(previousRevision, { refreshDelayMs: DEFERRED_SEARCH_REFRESH_DELAY_MS });
+    return hasMore;
   }
 
   function populatePatchEntryBody(body, entry, entryLanguage) {
@@ -15829,7 +16116,8 @@
   function renderPatchHunk(entry, hunk, entryLanguage, hunkIndex) {
     const wrap = el("section", { className: "patchHunk" });
     const hunkKey = buildPatchHunkKey(entry, hunkIndex);
-    if (wrappedPatchHunkKeys.has(hunkKey)) wrap.classList.add("patchHunk-wrapEnabled");
+    wrap.dataset.wrapKey = hunkKey;
+    wrap.classList.toggle("patchHunk-wrapEnabled", patchHunkWrapOverrides.get(hunkKey) ?? codeBlockWordWrap);
     const header = el("div", { className: "patchHunkHeader" });
     const headerText = el("div", { className: "patchHunkHeaderText" });
     headerText.textContent = hunk.header || "@@";
@@ -15893,8 +16181,7 @@
       if (!(hunkEl instanceof HTMLElement)) return;
       const enabled = !hunkEl.classList.contains("patchHunk-wrapEnabled");
       hunkEl.classList.toggle("patchHunk-wrapEnabled", enabled);
-      if (enabled) wrappedPatchHunkKeys.add(hunkKey);
-      else wrappedPatchHunkKeys.delete(hunkKey);
+      patchHunkWrapOverrides.set(hunkKey, enabled);
       syncPatchWrapButton(button, enabled);
       schedulePatchLayoutSync();
     });
@@ -15903,12 +16190,12 @@
 
   function syncPatchWrapButton(button, enabled) {
     if (!(button instanceof HTMLButtonElement)) return;
-    button.innerHTML = enabled ? PATCH_WRAP_OFF_ICON_SVG : PATCH_WRAP_ON_ICON_SVG;
+    globalThis.CHVWordWrap.syncButton(button, enabled);
     const label = enabled
       ? i18n.patchWrapOffTooltip || i18n.patchWrapOff || localization.defaults["patchWrapOffTooltip"]
       : i18n.patchWrapOnTooltip || i18n.patchWrapOn || localization.defaults["patchWrapOnTooltip"];
     button.title = label;
-    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-label", i18n.codeWordWrap || localization.defaults.codeWordWrap);
   }
 
   function getPatchJumpTarget(entry, hunk) {
@@ -16121,33 +16408,9 @@
   }
 
   function syncAllPatchHunkLayouts() {
-    for (const hunkEl of document.querySelectorAll(".patchHunk")) {
-      if (!(hunkEl instanceof HTMLElement)) continue;
-      syncPatchHunkLayout(hunkEl);
-    }
-  }
-
-  function syncPatchHunkLayout(hunkEl) {
-    const leftLines = Array.from(hunkEl.querySelectorAll(".patchDiffLineColumn-left .patchDiffLineNo"));
-    const rightLines = Array.from(hunkEl.querySelectorAll(".patchDiffLineColumn-right .patchDiffLineNo"));
-    const leftTexts = Array.from(hunkEl.querySelectorAll(".patchDiffTextColumn-left .patchDiffText"));
-    const rightTexts = Array.from(hunkEl.querySelectorAll(".patchDiffTextColumn-right .patchDiffText"));
-    const rowCount = Math.max(leftLines.length, rightLines.length, leftTexts.length, rightTexts.length);
-
-    for (const cell of [...leftLines, ...rightLines, ...leftTexts, ...rightTexts]) {
-      if (cell instanceof HTMLElement) cell.style.minHeight = "";
-    }
-
-    for (let index = 0; index < rowCount; index += 1) {
-      const cells = [leftLines[index], rightLines[index], leftTexts[index], rightTexts[index]].filter(
-        (cell) => cell instanceof HTMLElement,
-      );
-      if (cells.length === 0) continue;
-      const maxHeight = Math.max(...cells.map((cell) => cell.getBoundingClientRect().height));
-      for (const cell of cells) {
-        cell.style.minHeight = `${Math.ceil(maxHeight)}px`;
-      }
-    }
+    const hunks = Array.from(document.querySelectorAll(".patchHunk"))
+      .filter(hunk => hunk instanceof HTMLElement && hunk.getClientRects().length > 0);
+    globalThis.CHVWordWrap.alignDiffHunks(hunks);
   }
 
   function inferPatchLanguageFromPath(rawPath) {
@@ -16372,7 +16635,7 @@
   }
 
   function normalizeLongMessageFoldingMode(value) {
-    return value === "always" ? "always" : value === "auto" ? "auto" : "off";
+    return value === "manual" || value === "auto" || value === "always" ? value : "off";
   }
 
   function normalizeImageSettings(value) {
@@ -16759,11 +17022,21 @@
       if (diagram) return diagram;
     }
 
-    const wrap = el("div", { className: "codeBlock" });
+    const label = explicitLanguage ? resolveMarkdownCodeLabel(explicitLanguage, codeText) : "";
+    return buildCodeBlockDisplay(codeText, explicitLanguage || undefined, label);
+  }
+
+  function appendTerminalCodeOutput(container, text) {
+    const pre = el("pre", { className: "systemEventOutput", textContent: text });
+    container.appendChild(text ? buildCodeBlockDisplay(text, undefined, "", pre, true) : pre);
+  }
+
+  function buildCodeBlockDisplay(codeText, languageHint, label, fallbackPre, terminal = false) {
+    const wrap = el("div", { className: terminal ? "codeBlock codeBlock-terminal" : "codeBlock" });
     const header = el("div", { className: "codeHeader" });
-    const label = el("span", {});
-    label.textContent = explicitLanguage ? resolveMarkdownCodeLabel(explicitLanguage, codeText) : "";
-    header.appendChild(label);
+    const numbersButton = createCodeDisplayToggle("lineNumbers", CODE_LINE_NUMBERS_ICON_SVG);
+    const wordWrapButton = createCodeDisplayToggle("wordWrap");
+    header.append(numbersButton, el("span", { className: "codeLanguageLabel", textContent: label }));
     const btn = el("button", { type: "button", className: "codeCopyBtn iconBtn" });
     const copyLabel = i18n.copy || localization.defaults.copy;
     const copyCodeLabel = i18n.copyCodeTooltip || copyLabel;
@@ -16775,19 +17048,154 @@
       e.stopPropagation();
       vscode.postMessage({ type: "copy", text: codeText });
     });
-    header.appendChild(btn);
-    wrap.appendChild(header);
-
-    const highlightedPre = explicitLanguage ? createHighlightedCodeBlockElement(codeText, explicitLanguage) : null;
-    if (highlightedPre) {
-      wrap.appendChild(highlightedPre);
-    } else {
-      const pre = el("pre", {});
-      pre.textContent = codeText;
+    const actions = el("div", { className: "codeHeaderActions" });
+    actions.append(wordWrapButton, btn);
+    header.appendChild(actions);
+    const highlightedPre = languageHint === undefined ? null : createHighlightedCodeBlockElement(codeText, languageHint);
+    const pre = highlightedPre || fallbackPre || el("pre", { textContent: codeText });
+    if (!highlightedPre) {
       registerPageSearchTextUnit(pre, codeText, "direct");
-      wrap.appendChild(pre);
     }
+    pre.classList.add("codeDisplayPre");
+    wrap.append(header, pre);
+    const display = { codeText, pre, terminal, highlighted: Boolean(highlightedPre), numbersButton, wordWrapButton };
+    codeBlockDisplays.set(wrap, display);
+    syncCodeBlockDisplay(wrap, display);
     return wrap;
+  }
+
+  function createCodeDisplayToggle(action, icon = "") {
+    const key = action === "lineNumbers" ? "codeLineNumbers" : "codeWordWrap";
+    const label = i18n[key] || localization.defaults[key];
+    const button = el("button", { type: "button", className: "codeDisplayToggle iconBtn", title: label });
+    button.setAttribute("aria-label", label);
+    button.dataset.codeDisplayAction = action;
+    button.dataset.pageSearchIgnore = "true";
+    button.innerHTML = icon;
+    return button;
+  }
+
+  function getCodeDisplayOption(display, action) {
+    if (action === "lineNumbers") return display.lineNumbers ?? codeBlockLineNumbers;
+    return display.wordWrap ?? (display.terminal ? terminalOutputWordWrap : codeBlockWordWrap);
+  }
+
+  function syncCodeBlockDisplay(wrap, display) {
+    const numbers = getCodeDisplayOption(display, "lineNumbers");
+    const wordWrap = getCodeDisplayOption(display, "wordWrap");
+    let addedLines = false;
+    if (numbers && !display.lineCount) {
+      display.lineCount = display.highlighted ? display.pre.firstElementChild.childElementCount : addPlainCodeLines(display);
+      addedLines = !display.highlighted;
+      wrap.style.setProperty("--code-line-gutter", `calc(${String(display.lineCount).length}ch + 1.25em)`);
+    }
+    wrap.classList.toggle("codeBlock-lineNumbers", numbers);
+    wrap.classList.toggle("codeBlock-wordWrap", wordWrap);
+    display.numbersButton.setAttribute("aria-pressed", String(numbers));
+    globalThis.CHVWordWrap.syncButton(display.wordWrapButton, wordWrap);
+    return addedLines;
+  }
+
+  function addPlainCodeLines(display) {
+    const code = el("code", { className: "codeDisplayPlain" });
+    const parts = display.codeText.split(/(\r\n|\r|\n)/);
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (index % 2 === 0) code.appendChild(el("span", { className: "codeDisplayLine", textContent: part }));
+      else code.appendChild(document.createTextNode(part));
+    }
+    display.pre.replaceChildren(code);
+    return (parts.length + 1) / 2;
+  }
+
+  function applyChatDisplayOptions(options, updateExisting) {
+    if (!options || typeof options !== "object" ||
+        typeof options.middleClickMessageFolding !== "boolean" || typeof options.codeBlockLineNumbers !== "boolean" ||
+        typeof options.codeBlockWordWrap !== "boolean" || typeof options.terminalOutputWordWrap !== "boolean") return;
+    middleClickMessageFolding = options.middleClickMessageFolding;
+    if (codeBlockLineNumbers === options.codeBlockLineNumbers && codeBlockWordWrap === options.codeBlockWordWrap &&
+        terminalOutputWordWrap === options.terminalOutputWordWrap) return;
+    const wrapDefaultChanged = codeBlockWordWrap !== options.codeBlockWordWrap;
+    codeBlockLineNumbers = options.codeBlockLineNumbers;
+    codeBlockWordWrap = options.codeBlockWordWrap;
+    terminalOutputWordWrap = options.terminalOutputWordWrap;
+    if (!updateExisting) return;
+    let addedLines = false;
+    for (const wrap of timelineEl.querySelectorAll(".codeBlock")) {
+      const display = codeBlockDisplays.get(wrap);
+      if (display && syncCodeBlockDisplay(wrap, display)) addedLines = true;
+    }
+    if (wrapDefaultChanged) {
+      for (const hunk of timelineEl.querySelectorAll(".patchHunk[data-wrap-key]")) {
+        if (patchHunkWrapOverrides.has(hunk.dataset.wrapKey)) continue;
+        hunk.classList.toggle("patchHunk-wrapEnabled", codeBlockWordWrap);
+        syncPatchWrapButton(hunk.querySelector(".patchHunkActionBtn-wrap"), codeBlockWordWrap);
+      }
+      schedulePatchLayoutSync();
+    }
+    updateAfterCodeDisplayChange(addedLines);
+  }
+
+  function handleCodeDisplayClick(event) {
+    const button = event.target instanceof Element ? event.target.closest("button[data-code-display-action]") : null;
+    const wrap = button?.closest(".codeBlock");
+    const display = codeBlockDisplays.get(wrap);
+    if (!display) return;
+    const action = button.dataset.codeDisplayAction;
+    if (action !== "lineNumbers" && action !== "wordWrap") return;
+    event.stopPropagation();
+    display[action] = !getCodeDisplayOption(display, action);
+    updateAfterCodeDisplayChange(syncCodeBlockDisplay(wrap, display));
+  }
+
+  function updateAfterCodeDisplayChange(addedLines) {
+    if (addedLines) bumpPageSearchContentRevisionAndQueueRefresh();
+    updateTimeGuide({ afterPaint: true });
+    scheduleStickyUserOverlayUpdate();
+    scheduleRunningTurnFallbackUpdate();
+  }
+
+  function getCodeDisplayForNode(node) {
+    const element = node instanceof Element ? node : node?.parentElement;
+    if (!element?.closest(".codeDisplayPre")) return null;
+    return codeBlockDisplays.get(element.closest(".codeBlock"));
+  }
+
+  function getHighlightedCodeOffset(display, sourceLines, node, offset) {
+    if (node === display.pre) return offset === 0 ? 0 : display.codeText.length;
+    const code = display.pre.firstElementChild;
+    if (node === code) return sourceLines[offset]?.start ?? display.codeText.length;
+    const element = node instanceof Element ? node : node.parentElement;
+    const line = element?.closest(".line");
+    if (!line || line.parentElement !== code) return null;
+    const index = Array.prototype.indexOf.call(code.children, line);
+    if (!sourceLines[index]) return null;
+    const prefix = document.createRange();
+    prefix.setStart(line, 0);
+    prefix.setEnd(node, offset);
+    return sourceLines[index].start + prefix.toString().length;
+  }
+
+  function handleCodeSelectionCopy(event) {
+    if (event.defaultPrevented || !event.clipboardData) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+    const range = selection.getRangeAt(0);
+    const display = getCodeDisplayForNode(range.startContainer);
+    if (!display || getCodeDisplayForNode(range.endContainer) !== display) return;
+    let text;
+    if (display.highlighted) {
+      const lines = getPageSearchCore()?.splitSourceLines(display.codeText);
+      if (!lines) return;
+      const start = getHighlightedCodeOffset(display, lines, range.startContainer, range.startOffset);
+      const end = getHighlightedCodeOffset(display, lines, range.endContainer, range.endOffset);
+      if (start === null || end === null || end < start) return;
+      text = display.codeText.slice(start, end);
+    } else {
+      text = range.toString();
+    }
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
   }
 
   function splitFencedCode(text) {
@@ -17278,7 +17686,7 @@
 
   function jumpToMessage(messageIndex) {
     selectedMessageIndex = messageIndex;
-    expandedMessageIndexes.add(messageIndex);
+    expandMessageForReveal(messageIndex);
     expandCrossSessionMessageForReveal(messageIndex);
     const voice = model?.items?.find(item => item.type === "claudeVoiceCall" && item.messageIndex === messageIndex);
     if (voice && normalizeClaudeVoiceCallId(voice.voiceCallId)) expandedClaudeVoiceCallIds.add(voice.voiceCallId);
@@ -17420,7 +17828,7 @@
       .toLowerCase();
   }
 
-  function revealMessage(messageIndex, onRestored) {
+  function revealMessage(messageIndex, onRestored, searchSeed) {
     const finish = () => {
       if (typeof onRestored === "function") onRestored();
     };
@@ -17442,13 +17850,18 @@
       updateToolbar();
     }
     ensureTurnExpandedForReveal(getTurnIdForMessageIndex(messageIndex), { render: false });
-    expandedMessageIndexes.add(messageIndex);
+    if (!searchSeed) expandMessageForReveal(messageIndex);
     expandCrossSessionMessageForReveal(messageIndex);
-    render();
+    // The new seed refreshes search after this reveal. Check the body without the previous query's marks.
+    render({ refreshPageSearch: !searchSeed });
     const elTarget = document.getElementById(`msg-${messageIndex}`);
     if (!elTarget) {
       finish();
       return;
+    }
+    const body = searchSeed ? messageFolds.get(elTarget)?.body : null;
+    if (body?.classList.contains("messageBody-collapsed") && !hasReadableMessageSearchMatch(body, searchSeed)) {
+      applyMessageFold(elTarget, true, { revealSearchMatch: true });
     }
     elTarget.classList.add("highlight");
     if (isUserMessageIndex(messageIndex)) suppressStickyUserUntilUserScroll();
@@ -18012,10 +18425,17 @@
       typeof value.preferredMessageIndex === "number" && Number.isFinite(value.preferredMessageIndex)
         ? Math.max(0, Math.floor(value.preferredMessageIndex))
         : undefined;
+    const match = value.preferredMatch;
+    const preferredMatch = typeof preferredMessageIndex === "number" && match && typeof match === "object" &&
+      Number.isSafeInteger(match.ordinal) && match.ordinal >= 0 && match.ordinal < 8 &&
+      Number.isSafeInteger(match.count) && match.count > match.ordinal && match.count <= 9
+      ? { ordinal: match.ordinal, count: match.count }
+      : undefined;
     return {
       queryInput: queryInput.slice(0, 1000),
       caseSensitive: value.caseSensitive === true,
       ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
+      ...(preferredMatch ? { preferredMatch } : {}),
       ...(value.autoOpen === false ? { autoOpen: false } : {}),
       ...(normalizeSourceProgressId(value.preferredProgressId) ? { preferredProgressId: value.preferredProgressId } : {}),
       ...(normalizeClaudeQueuedInputId(value.preferredInputId) ? { preferredInputId: value.preferredInputId } : {}),
@@ -18458,35 +18878,10 @@
           }
         }
       }
-      const displayLang = resolveMarkdownCodeLabel(lang, codeText);
-
-      const wrap = el("div", { className: "codeBlock" });
-      const header = el("div", { className: "codeHeader" });
-      const label = el("span", {});
-      label.textContent = displayLang;
-      header.appendChild(label);
-      const btn = el("button", { type: "button", className: "codeCopyBtn iconBtn" });
-      const copyLabel = i18n.copy || localization.defaults.copy;
-      const copyCodeLabel = i18n.copyCodeTooltip || copyLabel;
-      btn.innerHTML = COPY_ICON_SVG;
-      btn.title = copyCodeLabel;
-      btn.setAttribute("aria-label", copyCodeLabel);
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        vscode.postMessage({ type: "copy", text: String(codeText || "") });
-      });
-      header.appendChild(btn);
-      wrap.appendChild(header);
-
-      pre.replaceWith(wrap);
-      const highlightedPre = createHighlightedCodeBlockElement(codeText, lang);
-      if (highlightedPre) {
-        wrap.appendChild(highlightedPre);
-      } else {
-        registerPageSearchTextUnit(pre, codeText, "direct");
-        wrap.appendChild(pre);
-      }
+      // Replace before passing the original pre to the shared block builder, which reparents it.
+      const placeholder = document.createComment("");
+      pre.replaceWith(placeholder);
+      placeholder.replaceWith(buildCodeBlockDisplay(codeText, lang, resolveMarkdownCodeLabel(lang, codeText), pre));
     }
   }
 
@@ -19631,7 +20026,7 @@
       messageIndex >= 1
     ) {
       ensureTurnExpandedForReveal(getTurnIdForMessageIndex(messageIndex), { render: false });
-      expandedMessageIndexes.add(messageIndex);
+      expandMessageForReveal(messageIndex);
       render();
       const nextTarget = mermaidModelsByKey.get(diagramKey)?.block;
       target =

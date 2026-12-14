@@ -277,6 +277,10 @@ export const SETTINGS_DEFINITIONS: readonly SettingsDefinition[] = [
   definition("autoRefresh.enabled", "history", "history.refresh", "switch", "application", false, {
     resourceImpact: true
   }),
+  definition("autoRefresh.whenUnfocused", "history", "history.refresh", "switch", "application", false, {
+    resourceImpact: true,
+    dependency: booleanDependency("autoRefresh.enabled", "settingsPanel.disabled.autoRefresh")
+  }),
   definition("autoRefresh.debounceMs", "history", "history.refresh", "number", "application", 2000, {
     minimum: 500,
     maximum: 60_000,
@@ -374,7 +378,7 @@ export const SETTINGS_DEFINITIONS: readonly SettingsDefinition[] = [
     "application",
     "off",
     {
-      options: ["off", "auto", "always"].map((value) =>
+      options: ["off", "manual", "auto", "always"].map((value) =>
         option("chat.userLongMessageFolding", value)
       )
     }
@@ -387,11 +391,14 @@ export const SETTINGS_DEFINITIONS: readonly SettingsDefinition[] = [
     "application",
     "off",
     {
-      options: ["off", "auto", "always"].map((value) =>
+      options: ["off", "manual", "auto", "always"].map((value) =>
         option("chat.assistantLongMessageFolding", value)
       )
     }
   ),
+  definition("chat.middleClickMessageFolding", "session", "session.content", "switch", "application", false),
+  definition("chat.codeBlock.lineNumbers", "session", "session.content", "switch", "application", false),
+  definition("chat.codeBlock.wordWrap", "session", "session.content", "switch", "application", false),
   definition(
     "chat.turnTimeline.mode",
     "session",

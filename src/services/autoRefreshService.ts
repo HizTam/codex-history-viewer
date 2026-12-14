@@ -37,6 +37,7 @@ export class AutoRefreshService implements vscode.Disposable {
   private includeCompressed = false;
   private visible = false;
   private focused = false;
+  private whenUnfocused = false;
   private readonly pendingFsPaths = new Set<string>();
   private refreshInFlight = false;
   private disposed = false;
@@ -45,6 +46,8 @@ export class AutoRefreshService implements vscode.Disposable {
   private rootSignature = "";
   private requestedRootsKey = "";
   private configurationRevision = 0;
+  private watchScopeRevision = 0;
+  private watchRootsResolution?: { settled: Promise<void>; settle: () => void };
   private nativeRoots: readonly string[] = [];
   private polling = false;
   private readonly nativeStampByKey = new Map<string, string>();
@@ -70,6 +73,8 @@ export class AutoRefreshService implements vscode.Disposable {
     const requestedRootsKey = JSON.stringify([config.autoRefresh.enabled, config.enableCodexSource, config.sessionsRoot, config.enableCodexArchivedSessions,
       config.codexArchivedSessionsRoot, config.enableCodexCompressedSessions, config.enableClaudeSource, config.claudeSessionsRoot, config.enableAntigravitySource, config.antigravitySessionsRoots]);
     if (requestedRootsKey !== this.requestedRootsKey) {
+      this.watchScopeRevision++;
+      this.settleWatchRoots();
       this.requestedRootsKey = requestedRootsKey; this.enabled = false; this.nativeRoots = []; this.rootSignature = "";
       this.pendingFsPaths.clear(); this.pendingObservedAtByKey.clear(); this.polledFingerprintByKey.clear(); this.nativeStampByKey.clear();
       this.clearTimer(); this.clearPollingTimer(); this.disposeWatchers();
@@ -77,6 +82,7 @@ export class AutoRefreshService implements vscode.Disposable {
 
     this.visible = visible;
     this.focused = focused;
+    this.whenUnfocused = config.autoRefresh.whenUnfocused === true;
     this.includeCompressed = config.enableCodexCompressedSessions === true;
     this.debounceMs = config.autoRefresh.debounceMs;
     this.minIntervalMs = config.autoRefresh.minIntervalMs;
@@ -94,16 +100,30 @@ export class AutoRefreshService implements vscode.Disposable {
       this.logger?.debug("autoRefresh disabled");
       return;
     }
+    if (!this.canRun()) {
+      this.clearTimer();
+      this.clearPollingTimer();
+    }
 
-    const roots = await resolveWatchRoots(config, () => this.logger?.debug("autoRefresh native watchers unavailable"));
-    if (this.disposed || revision !== this.configurationRevision) return;
-    this.nativeRoots = [...new Set(roots.filter(root => root.source === "antigravity").map(root => root.root))];
+    if (!this.watchRootsResolution) {
+      let settle!: () => void;
+      const settled = new Promise<void>(resolve => { settle = resolve; });
+      this.watchRootsResolution = { settled, settle };
+    }
+    try {
+      const roots = await resolveWatchRoots(config, () => this.logger?.debug("autoRefresh native watchers unavailable"));
+      if (this.disposed || revision !== this.configurationRevision) return;
+      this.nativeRoots = [...new Set(roots.filter(root => root.source === "antigravity").map(root => root.root))];
 
-    this.enabled = true;
-    const nextSignature = buildRootSignature(roots);
-    if (nextSignature !== this.rootSignature) {
-      this.rootSignature = nextSignature;
-      this.rebuildWatchers(roots);
+      this.enabled = true;
+      const nextSignature = buildRootSignature(roots);
+      if (nextSignature !== this.rootSignature) {
+        this.watchScopeRevision++;
+        this.rootSignature = nextSignature;
+        this.rebuildWatchers(roots);
+      }
+    } finally {
+      if (revision === this.configurationRevision) this.settleWatchRoots();
     }
 
     if (this.pendingFsPaths.size > 0 && this.canRun()) this.schedule();
@@ -137,7 +157,8 @@ export class AutoRefreshService implements vscode.Disposable {
       return;
     }
 
-    if (!wasRunnable) this.markResumeGrace();
+    if (wasRunnable) return;
+    this.markResumeGrace();
     if (this.pendingFsPaths.size > 0) this.schedule();
     void this.pollOpenTargets();
   }
@@ -151,6 +172,14 @@ export class AutoRefreshService implements vscode.Disposable {
     this.pendingObservedAtByKey.clear();
     this.polledFingerprintByKey.clear();
     this.nativeStampByKey.clear(); this.nativeRoots = []; this.configurationRevision++;
+    this.watchScopeRevision++;
+    this.settleWatchRoots();
+  }
+
+  private settleWatchRoots(): void {
+    const resolution = this.watchRootsResolution;
+    this.watchRootsResolution = undefined;
+    resolution?.settle();
   }
 
   private rebuildWatchers(roots: readonly WatchRoot[]): void {
@@ -254,23 +283,34 @@ export class AutoRefreshService implements vscode.Disposable {
     }
 
     const changedFsPaths = Array.from(this.pendingFsPaths);
-    const revision = this.configurationRevision;
+    // A focus-policy change does not invalidate the result for the same watched roots.
+    const watchScopeRevision = this.watchScopeRevision;
     this.pendingFsPaths.clear();
     for (const fsPath of changedFsPaths) {
       this.pendingObservedAtByKey.delete(normalizeCacheKey(fsPath));
     }
     this.refreshInFlight = true;
     try {
-      await this.refresh(changedFsPaths);
-      if (revision === this.configurationRevision && !this.disposed) {
-        this.lastRefreshAt = Date.now();
-        this.logger?.debug("autoRefresh refreshed history");
+      let succeeded = false;
+      try {
+        await this.refresh(changedFsPaths);
+        succeeded = true;
+      } catch (error) {
+        this.logger?.debug(`autoRefresh failed: ${sanitizeDebugError(error)}`);
       }
-    } catch (error) {
-      for (const fsPath of revision === this.configurationRevision ? changedFsPaths : []) {
-        this.markPendingFsPath(fsPath);
+      const completedAt = Date.now();
+      // Configuration may discover a different watch scope even with the same requested roots.
+      while (this.watchRootsResolution && watchScopeRevision === this.watchScopeRevision) {
+        await this.watchRootsResolution.settled;
       }
-      this.logger?.debug(`autoRefresh failed: ${sanitizeDebugError(error)}`);
+      if (watchScopeRevision === this.watchScopeRevision && !this.disposed) {
+        if (succeeded) {
+          this.lastRefreshAt = completedAt;
+          this.logger?.debug("autoRefresh refreshed history");
+        } else {
+          for (const fsPath of changedFsPaths) this.markPendingFsPath(fsPath, completedAt);
+        }
+      }
     } finally {
       this.refreshInFlight = false;
     }
@@ -305,7 +345,7 @@ export class AutoRefreshService implements vscode.Disposable {
   }
 
   private canRun(): boolean {
-    return this.enabled && this.visible && this.focused;
+    return this.enabled && this.visible && (this.focused || this.whenUnfocused);
   }
 
   private async pollOpenTargets(): Promise<void> {

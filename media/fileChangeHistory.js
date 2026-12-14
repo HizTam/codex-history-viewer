@@ -50,6 +50,8 @@
   const RESTORE_COVER_MAX_WAIT_MS = 900;
   const RESTORE_COVER_STABLE_FRAMES = 3;
   const MAX_SHIKI_DIFF_CHARACTERS = 200000;
+  const CARD_RENDER_SLICE_MS = 8;
+  const CARD_RENDER_ROW_BUDGET = 1200;
 
   let i18n = { ...localization.defaults };
   let dateTime = {};
@@ -100,6 +102,13 @@
   pageSearchCaseSensitive = webviewState.pageSearchCaseSensitive === true;
   let pendingReloadScrollAnchor = null;
   let pendingLoadMoreScrollAnchor = null;
+  let wordWrapDefault = false;
+  let wrapTargetPath = null;
+  const patchHunkWrapOverrides = new Map();
+  const deferredDiffDetails = new WeakMap();
+  let wrappedDiffLayoutFrame = 0;
+  let pendingCardRender = null;
+  let pendingModelRestore = null;
 
   window.addEventListener("message", (event) => {
     const msg = localization.receive(event.data);
@@ -123,16 +132,31 @@
 
     if (msg.type === "viewState") {
       if (msg.visible === false) showRestoreCover();
-      else if (msg.visible === true) scheduleRestoreCoverRelease();
+      else if (msg.visible === true) {
+        applyWordWrapDefault(msg.wordWrapDefault);
+        scheduleWrappedDiffLayouts();
+        scheduleRestoreCoverRelease();
+      }
+      return;
+    }
+    if (msg.type === "wordWrapDefault") {
+      applyWordWrapDefault(msg.wordWrapDefault);
       return;
     }
     if (msg.type === "i18n") {
       const restoreFocus = localization.captureFocus();
       const anchor = captureVisibleCardAnchor();
       updatePageSearchStaticText();
-      render();
-      if (anchor) restoreScrollAnchor(anchor, anchor.scrollTop, persistRestoreState, "localeAnchor");
-      requestAnimationFrame(() => requestAnimationFrame(restoreFocus));
+      if (pendingModelRestore) {
+        render();
+        return;
+      }
+      const finishPending = pendingCardRender?.afterRender;
+      render(undefined, () => {
+        if (finishPending) finishPending();
+        else if (anchor) restoreScrollAnchor(anchor, anchor.scrollTop, persistRestoreState, "localeAnchor");
+        requestAnimationFrame(() => requestAnimationFrame(restoreFocus));
+      });
       return;
     }
     if (msg.type === "searchHistoryCandidates") {
@@ -142,6 +166,9 @@
       return;
     }
     if (msg.type === "resetUi") {
+      cancelPendingCardRender();
+      pendingModelRestore = null;
+      updateLoadMoreButton();
       resetPageSearchState();
       dismissedStale = false;
       pendingReloadScrollAnchor = null;
@@ -150,6 +177,7 @@
       return;
     }
     if (msg.type === "loading") {
+      pendingModelRestore = null;
       const phase = ["syncIndex", "collectCandidates", "parseSessions", "render"].includes(msg.phase) ? msg.phase : "generic";
       viewState = { kind: "loading", phase };
       render();
@@ -161,6 +189,12 @@
       const loadMoreScrollAnchor = msg.reason === "loadMore" ? pendingLoadMoreScrollAnchor : null;
       pendingReloadScrollAnchor = null;
       pendingLoadMoreScrollAnchor = null;
+      const targetPath = msg.model?.target?.fsPath;
+      if (typeof targetPath === "string" && targetPath && targetPath !== wrapTargetPath) {
+        patchHunkWrapOverrides.clear();
+        wrapTargetPath = targetPath;
+      }
+      if (typeof msg.wordWrapDefault === "boolean") wordWrapDefault = msg.wordWrapDefault;
       model = msg.model || null;
       viewState = { kind: "content" };
       rebuildModelCardIndex();
@@ -174,40 +208,27 @@
       }
       staleReason = msg.staleReason || null;
       loadingMore = false;
-      const addedCount = normalizePositiveInteger(msg.addedCount);
-      const visibleAddedCount = getVisibleAddedCount(msg);
-      if (visibleAddedCount > 0) {
-        requestAnimationFrame(() => {
-          const toastKey = model && model.hasMore ? "loadMoreDoneMore" : "loadMoreDone";
-          const fallback = localization.defaults[toastKey];
-          showToast(formatTemplate(text(toastKey, fallback), visibleAddedCount), { key: "loadMore" });
-        });
-      } else if (addedCount > 0) {
-        requestAnimationFrame(() => {
-          const toastKey = model && model.hasMore ? "loadMoreHiddenSourcesMore" : "loadMoreHiddenSources";
-          const fallback = localization.defaults[toastKey];
-          showToast(formatTemplate(text(toastKey, fallback), addedCount), { key: "loadMore" });
-        });
-      } else if (shouldShowMoreHistoryToast(modelReason, model)) {
-        requestAnimationFrame(() => {
-          showToast(text("loadMoreAvailable", localization.defaults["loadMoreAvailable"]), {
-            key: "loadMore",
-          });
-        });
-      }
-      render(modelReason);
-      if (revealCard) {
-        const revealedModel = model;
-        requestAnimationFrame(() => {
-          if (model !== revealedModel) return;
-          scrollToCard(revealCard.id, { behavior: "auto", focus: true });
-          updateDateGuideCurrent();
+      const anchor = msg.scrollAnchor || reloadScrollAnchor || loadMoreScrollAnchor;
+      const anchorScope = msg.scrollAnchor || reloadScrollAnchor ? "reloadAnchor" : "loadMoreAnchor";
+      const restoreModelPosition = () => {
+        const isCurrent = () => pendingModelRestore === restoreModelPosition && !pendingCardRender;
+        const finish = () => {
+          pendingModelRestore = null;
           persistRestoreState();
-        });
-      } else if (msg.scrollAnchor) restoreScrollAnchor(msg.scrollAnchor, scrollTop, persistRestoreState, "reloadAnchor");
-      else if (reloadScrollAnchor) restoreScrollAnchor(reloadScrollAnchor, scrollTop, persistRestoreState, "reloadAnchor");
-      else if (loadMoreScrollAnchor) restoreScrollAnchor(loadMoreScrollAnchor, scrollTop, persistRestoreState, "loadMoreAnchor");
-      else restoreScroll(scrollTop, persistRestoreState);
+          showModelRenderNotice(msg, modelReason);
+        };
+        if (revealCard && isSourceVisible(revealCard.source)) {
+          requestAnimationFrame(() => {
+            if (!isCurrent()) return;
+            scrollToCard(revealCard.id, { behavior: "auto", focus: true });
+            updateDateGuideCurrent();
+            finish();
+          });
+        } else if (anchor) restoreScrollAnchor(anchor, scrollTop, finish, anchorScope, isCurrent);
+        else restoreScroll(scrollTop, finish, isCurrent);
+      };
+      pendingModelRestore = restoreModelPosition;
+      render(modelReason);
       return;
     }
     if (msg.type === "bookmarkState") {
@@ -228,19 +249,17 @@
         if (model) model = { ...model, hasMore: false, sourceInventoryIncomplete: true,
           ...(model.enabledSources?.antigravity || model.cards?.some(card => card.source === "antigravity") ? { antigravityNotice: "unavailable" } : {}) };
       }
-      render();
-      restoreScroll(scrollTop);
+      render(undefined, pendingModelRestore ?? (() => restoreScroll(scrollTop)));
       return;
     }
     if (msg.type === "loadMoreStarted") {
-      const scrollTop = getScrollRoot().scrollTop;
       pendingLoadMoreScrollAnchor = captureVisibleCardAnchor();
       loadingMore = true;
-      render();
-      restoreScroll(scrollTop);
+      updateLoadMoreButton();
       return;
     }
     if (msg.type === "error") {
+      pendingModelRestore = null;
       pendingReloadScrollAnchor = null;
       pendingLoadMoreScrollAnchor = null;
       loadingMore = false;
@@ -252,20 +271,16 @@
       return;
     }
     if (msg.type === "loadMoreFailed") {
-      const scrollTop = getScrollRoot().scrollTop;
       pendingLoadMoreScrollAnchor = null;
       loadingMore = false;
-      render();
-      restoreScroll(scrollTop);
+      updateLoadMoreButton();
       showToast(getLoadErrorText(normalizeLoadError(msg)), { key: "loadMore" });
       return;
     }
     if (msg.type === "loadMoreCancelled") {
-      const scrollTop = getScrollRoot().scrollTop;
       pendingLoadMoreScrollAnchor = null;
       loadingMore = false;
-      render();
-      restoreScroll(scrollTop);
+      updateLoadMoreButton();
       showToast(text("loadMoreCanceled", localization.defaults["loadMoreCanceled"]), { key: "loadMore" });
       return;
     }
@@ -280,8 +295,7 @@
       loadingMore = false;
       viewState = { kind: "content" };
       showToast(text("cancelled", localization.defaults.cancelled), { key: "cancelled" });
-      render();
-      restoreScroll(scrollTop);
+      render(undefined, pendingModelRestore ?? (() => restoreScroll(scrollTop)));
       return;
     }
     if (msg.type === "copied") {
@@ -331,8 +345,25 @@
   window.addEventListener("resize", () => {
     applyPageSearchPanelWidth();
     updateToolbarHeight(document.getElementById("toolbar"));
+    scheduleWrappedDiffLayouts();
     updateDateGuide();
   });
+  app.addEventListener("toggle", (event) => {
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement) || !details.matches(".diffDetails")) return;
+    if (details.open) {
+      const deferred = deferredDiffDetails.get(details);
+      if (deferred) {
+        details.appendChild(renderDiff(deferred.entry, "", deferred.cardId));
+        deferredDiffDetails.set(details, null);
+      }
+      scheduleWrappedDiffLayouts();
+    }
+    if (pageSearchOpen && deferredDiffDetails.has(details)) {
+      schedulePageSearchRefresh({ preserveIndex: true, reveal: false });
+    }
+  }, true);
+  document.fonts?.addEventListener("loadingdone", scheduleWrappedDiffLayouts);
   window.addEventListener("pagehide", () => {
     showRestoreCover();
     persistRestorePosition({ immediate: true });
@@ -382,7 +413,8 @@
     });
   }
 
-  function render(modelReason) {
+  function render(modelReason, afterRender) {
+    const previous = cancelPendingCardRender();
     if (viewState.kind === "loading") {
       const messages = {
         generic: text("loading", localization.defaults.loading),
@@ -398,41 +430,96 @@
       renderError(getLoadErrorText(viewState));
       return;
     }
-    if (model) for (const card of model.cards) {
+    const allCards = Array.isArray(model?.cards) ? model.cards : [];
+    for (const card of allCards) {
       if (card.unknownDate) card.localDate = card.dateTimeLabel = text("unknownDate", localization.defaults.unknownDate);
       if (card.sessionTitleFallback) card.sessionTitle = card.sessionTitleFallback.date ? formatTemplate(text("sessionTitleWithDate", localization.defaults.sessionTitleWithDate), card.sessionTitleFallback.source, card.sessionTitleFallback.date) : text("untitledSession", localization.defaults.untitledSession);
     }
-    renderShell((wrap) => {
-      if (staleReason && !dismissedStale) wrap.appendChild(renderStaleBanner());
+    const cards = getVisibleCards(allCards);
+    const onReady = afterRender ?? pendingModelRestore ?? (previous?.model === model ? previous?.afterRender : undefined);
+    const commit = (prepared) => {
+      if (prepared) syncRenderedWordWrap(prepared);
+      renderShell((wrap) => {
+        if (staleReason && !dismissedStale) wrap.appendChild(renderStaleBanner());
+        if (!model) {
+          wrap.appendChild(renderEmptyState(text("emptyTitle", localization.defaults.emptyTitle), ""));
+          return;
+        }
 
-      if (!model) {
-        wrap.appendChild(renderEmptyState(text("emptyTitle", localization.defaults["emptyTitle"]), ""));
+        const body = el("div", { className: "fchBody" });
+        const content = el("section", { id: "contentRoot", className: "cardColumn" });
+        if (allCards.length === 0) {
+          content.appendChild(renderEmptyState(text("emptyTitle", localization.defaults.emptyTitle), text("emptyHint", localization.defaults.emptyHint)));
+        } else {
+          if (cards.length === 0) {
+            content.appendChild(renderEmptyState(text("emptyFilterTitle", localization.defaults.emptyFilterTitle), text("emptyFilterHint", localization.defaults.emptyFilterHint)));
+          } else if (prepared) {
+            content.appendChild(prepared);
+          } else {
+            for (let i = 0; i < cards.length; i += 1) content.appendChild(renderCard(cards[i], i, cards));
+          }
+          content.appendChild(renderLoadControls());
+        }
+        body.appendChild(content);
+        wrap.appendChild(body);
+      }, { preservePageSearchIndex: modelReason !== "reload" });
+      if (prepared) applyBookmarkStateToDom();
+      scheduleWrappedDiffLayouts();
+      onReady?.();
+    };
+    if (!shouldSliceCardRender(cards)) {
+      commit();
+      return;
+    }
+
+    // A page of large diffs must yield to input before publishing its completed DOM.
+    const prepared = document.createDocumentFragment();
+    const job = { model, afterRender: onReady, timer: 0 };
+    pendingCardRender = job;
+    updateLoadMoreButton();
+    let index = 0;
+    const appendSlice = () => {
+      if (pendingCardRender !== job) return;
+      const deadline = performance.now() + CARD_RENDER_SLICE_MS;
+      try {
+        do {
+          prepared.appendChild(renderCard(cards[index], index, cards));
+          index += 1;
+        } while (index < cards.length && performance.now() < deadline);
+      } catch {
+        pendingCardRender = null;
+        pendingModelRestore = null;
+        viewState = { kind: "error", errorKind: "loadFailed" };
+        renderError(getLoadErrorText(viewState));
         return;
       }
-
-      const body = el("div", { className: "fchBody" });
-      const content = el("section", { id: "contentRoot", className: "cardColumn" });
-      const allCards = Array.isArray(model.cards) ? model.cards : [];
-      const cards = getVisibleCards(allCards);
-      if (allCards.length === 0) {
-        content.appendChild(renderEmptyState(text("emptyTitle", localization.defaults["emptyTitle"]), text("emptyHint", localization.defaults["emptyHint"])));
-      } else if (cards.length === 0) {
-        content.appendChild(
-          renderEmptyState(
-            text("emptyFilterTitle", localization.defaults["emptyFilterTitle"]),
-            text("emptyFilterHint", localization.defaults["emptyFilterHint"]),
-          ),
-        );
-        content.appendChild(renderLoadControls());
-      } else {
-        for (let i = 0; i < cards.length; i += 1) {
-          content.appendChild(renderCard(cards[i], i, cards));
-        }
-        content.appendChild(renderLoadControls());
+      if (index < cards.length) job.timer = setTimeout(appendSlice, 0);
+      else {
+        pendingCardRender = null;
+        commit(prepared);
       }
-      body.appendChild(content);
-      wrap.appendChild(body);
-    }, { preservePageSearchIndex: modelReason !== "reload" });
+    };
+    job.timer = setTimeout(appendSlice, 0);
+  }
+
+  function cancelPendingCardRender() {
+    const previous = pendingCardRender;
+    if (previous) clearTimeout(previous.timer);
+    pendingCardRender = null;
+    return previous;
+  }
+
+  function shouldSliceCardRender(cards) {
+    let rows = cards.length * 2;
+    for (const card of cards) {
+      if (!isHugeDiff(card) && Array.isArray(card.entry?.hunks)) {
+        for (const hunk of card.entry.hunks) {
+          if (Array.isArray(hunk?.rows)) rows += hunk.rows.length;
+        }
+      }
+      if (rows >= CARD_RENDER_ROW_BUDGET) return true;
+    }
+    return false;
   }
 
   function normalizeLoadError(msg) {
@@ -829,12 +916,16 @@
     summaryCounts.appendChild(countBadge(card.removed, "removed", card.entry?.statsAvailability?.removed !== false));
     summary.appendChild(summaryCounts);
     details.appendChild(summary);
-    details.appendChild(renderDiff(card.entry || {}, hugeDiff ? "" : inferFileChangeLanguage(card)));
+    if (hugeDiff && Array.isArray(card.entry?.hunks) && card.entry.hunks.length > 0) {
+      deferredDiffDetails.set(details, { entry: card.entry, cardId: card.id });
+    } else {
+      details.appendChild(renderDiff(card.entry || {}, hugeDiff ? "" : inferFileChangeLanguage(card), card.id));
+    }
     cardEl.appendChild(details);
     return cardEl;
   }
 
-  function renderDiff(entry, entryLanguage) {
+  function renderDiff(entry, entryLanguage, cardId) {
     const wrap = el("div", { className: "diffWrap" });
     const hunks = Array.isArray(entry.hunks) ? entry.hunks : [];
     if (hunks.length === 0) {
@@ -843,12 +934,18 @@
       wrap.appendChild(empty);
       return wrap;
     }
-    for (const hunk of hunks) {
+    for (const [hunkIndex, hunk] of hunks.entries()) {
+      const rows = Array.isArray(hunk?.rows) ? hunk.rows : [];
       const hunkEl = el("section", { className: "patchHunk diffHunk" });
       const header = el("div", { className: "patchHunkHeader hunkHeader" });
       const headerText = el("span", { className: "patchHunkHeaderText hunkHeaderText" });
-      headerText.textContent = hunk.header || "@@";
+      headerText.textContent = hunk?.header || "@@";
       header.appendChild(headerText);
+      if (rows.length && typeof cardId === "string" && cardId) {
+        const hunkKey = `${cardId}:hunk:${hunkIndex}`;
+        hunkEl.dataset.wrapKey = hunkKey;
+        header.appendChild(buildPatchWrapButton(hunkEl, hunkKey));
+      }
       hunkEl.appendChild(header);
 
       const labels = el("div", { className: "patchDiffColumnLabels diffColumnLabels" });
@@ -860,7 +957,6 @@
       labels.appendChild(after);
       hunkEl.appendChild(labels);
 
-      const rows = Array.isArray(hunk.rows) ? hunk.rows : [];
       const blocks = el("div", { className: "patchDiffBlocks" });
       blocks.appendChild(renderPatchBlock(rows, "left", entryLanguage));
       blocks.appendChild(renderPatchBlock(rows, "right", entryLanguage));
@@ -868,6 +964,54 @@
       wrap.appendChild(hunkEl);
     }
     return wrap;
+  }
+
+  function buildPatchWrapButton(hunk, hunkKey) {
+    const button = el("button", { type: "button", className: "secondaryBtn iconBtn patchHunkActionBtn-wrap" });
+    const label = text("codeWordWrap", localization.defaults.codeWordWrap);
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    syncPatchWrap(hunk, button, patchHunkWrapOverrides.get(hunkKey) ?? wordWrapDefault);
+    button.addEventListener("click", () => {
+      const wrapped = !hunk.classList.contains("patchHunk-wrapEnabled");
+      patchHunkWrapOverrides.set(hunkKey, wrapped);
+      syncPatchWrap(hunk, button, wrapped);
+      globalThis.CHVWordWrap.alignDiffRows(hunk, wrapped);
+      updateDateGuide();
+    });
+    return button;
+  }
+
+  function syncPatchWrap(hunk, button, wrapped) {
+    hunk.classList.toggle("patchHunk-wrapEnabled", wrapped);
+    globalThis.CHVWordWrap.syncButton(button, wrapped);
+  }
+
+  function applyWordWrapDefault(value) {
+    if (typeof value !== "boolean" || value === wordWrapDefault) return;
+    wordWrapDefault = value;
+    syncRenderedWordWrap(app);
+    scheduleWrappedDiffLayouts();
+  }
+
+  function syncRenderedWordWrap(container) {
+    for (const hunk of container.querySelectorAll(".diffHunk[data-wrap-key]")) {
+      const wrapped = patchHunkWrapOverrides.get(hunk.dataset.wrapKey) ?? wordWrapDefault;
+      if (hunk.classList.contains("patchHunk-wrapEnabled") === wrapped) continue;
+      syncPatchWrap(hunk, hunk.querySelector(".patchHunkActionBtn-wrap"), wrapped);
+      if (!wrapped && hunk.isConnected) globalThis.CHVWordWrap.alignDiffRows(hunk, false);
+    }
+  }
+
+  function scheduleWrappedDiffLayouts() {
+    if (wrappedDiffLayoutFrame) return;
+    wrappedDiffLayoutFrame = requestAnimationFrame(() => {
+      wrappedDiffLayoutFrame = 0;
+      const hunks = Array.from(app.querySelectorAll(".diffDetails[open] .patchHunk-wrapEnabled"))
+        .filter(hunk => hunk.getClientRects().length);
+      globalThis.CHVWordWrap.alignDiffHunks(hunks);
+      updateDateGuide();
+    });
   }
 
   function renderPatchBlock(rows, side, entryLanguage) {
@@ -1058,7 +1202,7 @@
       btn.textContent = text("loadMore", localization.defaults["loadMore"]);
       btn.disabled = loadingMore;
       btn.addEventListener("click", () => {
-        if (loadingMore) return;
+        if (loadingMore || pendingCardRender) return;
         vscode.postMessage({ type: "loadMore" });
       });
       wrap.appendChild(btn);
@@ -1068,6 +1212,11 @@
       wrap.appendChild(done);
     }
     return wrap;
+  }
+
+  function updateLoadMoreButton() {
+    const button = app.querySelector(".loadMoreBtn");
+    if (button instanceof HTMLButtonElement) button.disabled = loadingMore || pendingCardRender !== null;
   }
 
   function togglePageSearch() {
@@ -1283,9 +1432,8 @@
     const seen = new Set();
     for (const root of roots) {
       if (!(root instanceof HTMLElement)) continue;
-      const candidates = [];
-      if (root.matches(core.textUnitSelector)) candidates.push(root);
-      candidates.push(...root.querySelectorAll(core.textUnitSelector));
+      const candidates = Array.from(root.querySelectorAll(core.textUnitSelector));
+      if (root.matches(core.textUnitSelector)) candidates.unshift(root);
       for (const candidate of candidates) {
         if (!(candidate instanceof HTMLElement) || seen.has(candidate)) continue;
         seen.add(candidate);
@@ -2015,8 +2163,9 @@
     };
   }
 
-  function restoreScrollAnchor(anchor, fallbackScrollTop, onRestored, debugScope) {
+  function restoreScrollAnchor(anchor, fallbackScrollTop, onRestored, debugScope, isCurrent) {
     requestAnimationFrame(() => {
+      if (isCurrent && !isCurrent()) return;
       const method = restoreCardAnchor(anchor);
       if (!method) {
         const fallback = Number.isFinite(Number(anchor && anchor.scrollTop)) ? anchor.scrollTop : fallbackScrollTop;
@@ -2120,8 +2269,8 @@
     persistSourceFilter();
     const visibleCards = getVisibleCards(model && Array.isArray(model.cards) ? model.cards : []);
     const restoreAnchor = resolveSourceFilterScrollAnchor(anchor, anchorCard, visibleCards);
-    render();
-    restoreScrollAnchor(restoreAnchor, anchor ? anchor.scrollTop : 0, persistRestoreState, "sourceFilterAnchor");
+    render(undefined, pendingModelRestore ?? (() =>
+      restoreScrollAnchor(restoreAnchor, anchor ? anchor.scrollTop : 0, persistRestoreState, "sourceFilterAnchor")));
   }
 
   function resolveSourceFilterScrollAnchor(anchor, anchorCard, visibleCards) {
@@ -2206,6 +2355,25 @@
     return next;
   }
 
+  function showModelRenderNotice(message, reason) {
+    const addedCount = normalizePositiveInteger(message.addedCount);
+    const visibleAddedCount = getVisibleAddedCount(message);
+    let toastKey;
+    let count;
+    if (visibleAddedCount > 0) {
+      toastKey = model?.hasMore ? "loadMoreDoneMore" : "loadMoreDone";
+      count = visibleAddedCount;
+    } else if (addedCount > 0) {
+      toastKey = model?.hasMore ? "loadMoreHiddenSourcesMore" : "loadMoreHiddenSources";
+      count = addedCount;
+    } else if (shouldShowMoreHistoryToast(reason, model)) {
+      toastKey = "loadMoreAvailable";
+    }
+    if (!toastKey) return;
+    const label = text(toastKey, localization.defaults[toastKey]);
+    showToast(count === undefined ? label : formatTemplate(label, count), { key: "loadMore" });
+  }
+
   function getVisibleAddedCount(message) {
     const count = Number(message && message.addedCount);
     if (!Number.isFinite(count) || count <= 0) return 0;
@@ -2241,6 +2409,7 @@
   }
 
   function persistRestoreState() {
+    if (pendingCardRender || pendingModelRestore || viewState.kind !== "content") return;
     if (typeof vscode.setState !== "function") return;
     if (!model || !model.target || typeof model.target !== "object") return;
     const cards = Array.isArray(model.cards) ? model.cards : [];
@@ -2722,12 +2891,21 @@
   }
 
   function isHugeDiff(card) {
-    const rows = ((card.entry && card.entry.hunks) || []).reduce((sum, hunk) => sum + ((hunk.rows || []).length || 0), 0);
-    return rows > 800 || Number(card.added || 0) + Number(card.removed || 0) > 1000;
+    if (Number(card.added || 0) + Number(card.removed || 0) > 1000) return true;
+    const hunks = card.entry?.hunks;
+    if (!Array.isArray(hunks)) return false;
+    let rowCount = 0;
+    for (const hunk of hunks) {
+      if (!Array.isArray(hunk?.rows)) continue;
+      rowCount += hunk.rows.length;
+      if (rowCount > 800) return true;
+    }
+    return false;
   }
 
-  function restoreScroll(scrollTop, onRestored) {
+  function restoreScroll(scrollTop, onRestored, isCurrent) {
     requestAnimationFrame(() => {
+      if (isCurrent && !isCurrent()) return;
       getScrollRoot().scrollTo(0, Math.max(0, Number(scrollTop || 0)));
       updateDateGuideCurrent();
       if (typeof onRestored === "function") onRestored();

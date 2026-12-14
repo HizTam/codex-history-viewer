@@ -240,6 +240,7 @@ export class SearchTreeDataProvider implements vscode.TreeDataProvider<TreeNode>
           ...(h.progressId ? { preferredProgressId: h.progressId } : {}),
           ...(h.inputId ? { preferredInputId: h.inputId } : {}),
           ...(typeof preferredMessageIndex === "number" ? { preferredMessageIndex } : {}),
+          ...(typeof preferredMessageIndex === "number" && h.messageMatch ? { preferredMatch: h.messageMatch } : {}),
         });
       });
     }
