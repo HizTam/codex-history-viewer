@@ -28,6 +28,8 @@ interface WalCheckpointGate {
   promise: Promise<void>;
 }
 const CHECKPOINT_STAGE_BATCHES = Math.max(1, Math.floor(16 * 1048576 / SQLITE_CACHE_BATCH_BYTES));
+const CHECKPOINT_WAIT_MS = 2000;
+const CHECKPOINT_POLL_MS = 20;
 
 class SqliteWorkerClient {
   private readonly pending = new Map<number, PendingCall>();
@@ -121,6 +123,7 @@ export class SqliteCacheStore implements vscode.Disposable {
   private activeSlots = 0;
   private readonly slotWaiters = new Set<() => void>();
   private walGate?: WalCheckpointGate;
+  private walRecheckRequired = false;
   private stagedBatches = 0;
   private requestQueue: Promise<void> = Promise.resolve();
 
@@ -163,8 +166,11 @@ export class SqliteCacheStore implements vscode.Disposable {
     }
   }
 
-  public request(request: SqliteCacheRequest, token?: vscode.CancellationToken): Promise<unknown> {
-    return this.withRequestLock(() => this.requestCore(request, token), token);
+  public request(request: SqliteCacheRequest, token?: vscode.CancellationToken, beforeSend?: () => void): Promise<unknown> {
+    return this.withRequestLock(() => {
+      beforeSend?.();
+      return this.requestCore(request, token);
+    }, token);
   }
 
   private withRequestLock<T>(operation: () => Promise<T>, token?: vscode.CancellationToken): Promise<T> {
@@ -234,12 +240,13 @@ export class SqliteCacheStore implements vscode.Disposable {
       if (request.kind === "init" && this.closing) throw new SqliteCacheError("disposed");
       try {
         const result = await client.call(request, token);
-        if (!committing && token?.isCancellationRequested) throw new vscode.CancellationError();
+        // A successful open must reach openReader so it can take ownership of the connection.
+        if (!committing && request.kind !== "open" && token?.isCancellationRequested) throw new vscode.CancellationError();
         return result;
       } catch (error) {
         if ((!committing && token?.isCancellationRequested) ||
           (error instanceof SqliteCacheError && error.code === "cancelled")) throw new vscode.CancellationError();
-        if (!committing && error instanceof SqliteCacheError && error.code === "busy" && Date.now() - started < 2000
+        if (!committing && request.kind !== "checkpoint" && error instanceof SqliteCacheError && error.code === "busy" && Date.now() - started < 2000
           && !this.closing && !token?.isCancellationRequested) {
           await new Promise(resolve => setTimeout(resolve, 20));
           continue;
@@ -312,6 +319,7 @@ export class SqliteCacheStore implements vscode.Disposable {
       if (options.token?.isCancellationRequested) throw new vscode.CancellationError();
       await this.request({ kind: "open", reader: id, context: context.id, head: context.head }, options.token);
       opened = true;
+      if (options.token?.isCancellationRequested) throw new vscode.CancellationError();
       const scope = options.cacheKeys ? new Set(options.cacheKeys) : undefined;
       let batch: SqliteReadScope[] = [];
       for (const entry of entries) {
@@ -330,6 +338,7 @@ export class SqliteCacheStore implements vscode.Disposable {
         after = next;
       }
       await this.request({ kind: "seal", reader: id }, options.token);
+      if (this.closing || this.disposed || this.status.backend !== "sqlite") throw new SqliteCacheError("disposed");
       const reader = new SqliteCacheReader(this, id, options, () => {
         this.readers.delete(reader);
         this.releaseSlot();
@@ -337,10 +346,30 @@ export class SqliteCacheStore implements vscode.Disposable {
       this.readers.add(reader);
       return reader;
     } catch (error) {
-      if (opened && this.status.backend === "sqlite") await this.request({ kind: "close", reader: id }).catch(() => undefined);
+      if (opened) {
+        try { await this.closeReader(id); }
+        catch { /* Keep the original error after closeReader handles the failed connection. */ }
+      }
       this.releaseSlot();
       throw error;
     }
+  }
+
+  public closeReader(reader: string): Promise<void> {
+    return this.withRequestLock(async () => {
+      if (this.disposed) {
+        // Store shutdown may be stopping the Worker after a failed bulk dispose.
+        await this.client?.stop();
+        return;
+      }
+      if (this.status.backend !== "sqlite") return;
+      try { await this.requestCore({ kind: "close", reader }); }
+      catch (error) {
+        // Do not let queued work use a Worker that might still own the read transaction.
+        if (this.status.backend === "sqlite") await this.downgrade("worker");
+        throw error;
+      }
+    });
   }
 
   private async takeSlot(token?: vscode.CancellationToken): Promise<void> {
@@ -373,27 +402,52 @@ export class SqliteCacheStore implements vscode.Disposable {
       if (force && !active.checkpointed) await this.beforeStage(token, true);
       return;
     }
-    if (!force && ++this.stagedBatches % CHECKPOINT_STAGE_BATCHES !== 0) return;
+    if (!force && !this.walRecheckRequired && ++this.stagedBatches % CHECKPOINT_STAGE_BATCHES !== 0) return;
 
+    let deadline: number | undefined;
+    let completed = false;
+    const startWaiting = () => deadline ??= performance.now() + CHECKPOINT_WAIT_MS;
+    const checkDeadline = () => {
+      if (this.closing || this.disposed) throw new SqliteCacheError("disposed");
+      if (deadline !== undefined && performance.now() >= deadline) throw new SqliteCacheError("walPressure");
+    };
+    const pause = async () => {
+      const stopAt = startWaiting();
+      checkDeadline();
+      await new Promise(resolve => setTimeout(resolve, Math.min(CHECKPOINT_POLL_MS, stopAt - performance.now())));
+    };
     const check = async (observe: boolean): Promise<number> => {
-      const result = await this.request({ kind: "checkpoint", observe });
-      if (!isRecord(result)) throw new SqliteCacheError("invalidData");
-      gate.checkpointed ||= !observe;
-      return sqliteInteger(result.pendingBytes);
+      while (true) {
+        checkDeadline();
+        const result = await this.request({ kind: "checkpoint", observe }, undefined, checkDeadline).catch(error => {
+          if (error instanceof SqliteCacheError && error.code === "busy") return { busy: 1, pendingBytes: null };
+          throw error;
+        });
+        if (!isRecord(result)) throw new SqliteCacheError("invalidData");
+        if (result.busy === 1 && result.pendingBytes === null) {
+          await pause();
+          continue;
+        }
+        gate.checkpointed ||= !observe;
+        return sqliteInteger(result.pendingBytes);
+      }
     };
     // Share the observation and the drain. A caller's cancellation must not release another caller's gate.
     const gate: WalCheckpointGate = { force, checkpointed: false, promise: Promise.resolve().then(async () => {
       const observe = !gate.force;
       let pending = await check(observe);
       if (observe && gate.force && pending <= 128 * 1048576) pending = await check(false);
-      if (pending <= 128 * 1048576) return;
-      const started = Date.now();
-      while (await check(false) > 64 * 1048576) {
-        if (Date.now() - started >= 2000) throw new SqliteCacheError("walPressure");
-        await new Promise(resolve => setTimeout(resolve, 20));
+      if (pending > 128 * 1048576) {
+        startWaiting();
+        while (await check(false) > 64 * 1048576) await pause();
       }
+      completed = true;
     }).finally(() => {
-      if (this.walGate === gate) this.walGate = undefined;
+      if (this.walGate === gate) {
+        if (completed && this.walRecheckRequired) this.stagedBatches = 0;
+        this.walRecheckRequired = !completed;
+        this.walGate = undefined;
+      }
     }) };
     this.walGate = gate;
     await this.waitForWalGate(gate.promise, token);
@@ -402,13 +456,23 @@ export class SqliteCacheStore implements vscode.Disposable {
   private async waitForWalGate(pending: Promise<void>, token?: vscode.CancellationToken): Promise<void> {
     if (!token) return pending;
     let subscription: vscode.Disposable | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
     const cancelled = new Promise<never>((_resolve, reject) => {
       const cancel = (): void => reject(new vscode.CancellationError());
       subscription = token.onCancellationRequested(cancel);
       if (token.isCancellationRequested) cancel();
+      else {
+        // A newer search can invalidate the generation without sending a token event.
+        poll = setInterval(() => { if (token.isCancellationRequested) cancel(); }, CHECKPOINT_POLL_MS);
+      }
     });
-    try { await Promise.race([pending, cancelled]); }
-    finally { subscription?.dispose(); }
+    try {
+      await Promise.race([pending, cancelled]);
+      if (token.isCancellationRequested) throw new vscode.CancellationError();
+    } finally {
+      if (poll) clearInterval(poll);
+      subscription?.dispose();
+    }
   }
 
   private scheduleMaintenance(): void {
@@ -436,7 +500,10 @@ export class SqliteCacheStore implements vscode.Disposable {
     if (this.maintenanceTimer) { clearTimeout(this.maintenanceTimer); this.maintenanceTimer = undefined; }
     for (const wake of this.slotWaiters) wake();
     if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = undefined; }
-    for (const reader of [...this.readers]) await reader.dispose();
+    for (const reader of [...this.readers]) {
+      try { await reader.dispose(); }
+      catch { /* Continue releasing Host slots and finish stopping the Worker. */ }
+    }
     if (this.status.backend === "sqlite") {
       try { await this.request({ kind: "dispose" }); }
       catch { /* Worker termination below also closes all native handles. */ }
@@ -518,7 +585,7 @@ export class SqliteCacheReader {
   public dispose(): Promise<void> {
     if (!this.disposal) this.disposal = (async () => {
       this.disposed = true;
-      try { if (this.store.getStatus().backend === "sqlite") await this.store.request({ kind: "close", reader: this.id }); }
+      try { await this.store.closeReader(this.id); }
       finally { this.released(); }
     })();
     return this.disposal;

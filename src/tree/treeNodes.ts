@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { SessionSource, SessionSummary } from "../sessions/sessionTypes";
+import type { HistoryIndex, SessionSource, SessionSummary } from "../sessions/sessionTypes";
 import { t } from "../i18n";
 import type { CodexAgentRelationKind } from "../agents/codexAgentRunsTypes";
 import { hasValidCliResumeSessionId } from "../cliResume/cliResumeValidation";
@@ -79,6 +79,20 @@ export class DayNode {
 
   public get ymd(): string {
     return `${this.year}-${this.month}-${this.day}`;
+  }
+}
+
+export function* getDateNodeSessions(index: HistoryIndex, node: YearNode | MonthNode | DayNode): Iterable<SessionSummary> {
+  const months = index.byY.get(node.year);
+  if (!months) return;
+  if (node instanceof DayNode) {
+    yield* months.get(node.month)?.get(node.day) ?? [];
+    return;
+  }
+  const dayBuckets = node instanceof MonthNode ? [months.get(node.month)] : months.values();
+  for (const days of dayBuckets) {
+    if (!days) continue;
+    for (const sessions of days.values()) yield* sessions;
   }
 }
 

@@ -1,4 +1,4 @@
-import { resolveClaudeAgentHistory } from "./claudeAgentHistory";
+import { resolveClaudeAgentHistory, type ClaudeAgentHistoryProjection } from "./claudeAgentHistory";
 import { CodexAnswerVisibility } from "./codexAnswerVisibility";
 import { stat, type FileHandle } from "node:fs/promises";
 import * as path from "node:path";
@@ -65,7 +65,9 @@ export interface SessionJsonlLine {
 }
 
 export interface SessionJsonlReadOptions {
+  readonly requireStableClaudeFork?: boolean;
   readonly claudeSessionsRoot?: string;
+  readonly claudeAgentProjection?: ClaudeAgentHistoryProjection;
   readonly onClaudeAgentPartial?: () => void;
   readonly applyCodexRollbacks?: boolean;
   readonly onCodexRollback?: () => void;
@@ -269,9 +271,23 @@ async function* readSessionJsonlEntries(
   parseRecords: boolean,
 ): AsyncGenerator<SessionJsonlLine | SessionJsonlRecord> {
   const performanceProbe = options.performanceProbe;
-  const claudeProjection = source === "claude" ? await resolveClaudeAgentHistory(fsPath, options) : undefined;
+  const claudeProjection = source === "claude"
+    ? "claudeAgentProjection" in options ? options.claudeAgentProjection : await resolveClaudeAgentHistory(fsPath, options)
+    : undefined;
   if (claudeProjection?.partial) options.onClaudeAgentPartial?.();
   throwIfCancelled(options.token, options.cancellationErrorFactory);
+  if (claudeProjection?.snapshot) {
+    const { lines, lineCount } = claudeProjection.snapshot;
+    performanceProbe?.add("segmentCount");
+    performanceProbe?.add("physicalLineCount", lineCount);
+    performanceProbe?.add("logicalLineCount", lineCount);
+    for (const [lineIndex, line] of lines) {
+      throwIfCancelled(options.token, options.cancellationErrorFactory);
+      const position = { lineIndex, physicalLineIndex: lineIndex, sourceFsPath: fsPath, isLeaf: true };
+      yield parseRecords ? { ...position, value: JSON.parse(line) } : { ...position, line };
+    }
+    return;
+  }
   const providedPlan = options.plan &&
     normalizeCacheKey(options.plan.leafFsPath) === normalizeCacheKey(fsPath)
       ? options.plan

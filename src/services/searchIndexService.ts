@@ -1,4 +1,6 @@
 import { isClaudeInternalUserRecord } from "../chat/claudeTaskNotification";
+import { CLAUDE_FORK_UNAVAILABLE, isClaudeForkHistorySignature, observeClaudeAgentFork } from "../sessions/claudeAgentFork";
+import { ClaudeForkObservationIncompleteError } from "../sessions/claudeAgentHistory";
 import { isClaudeVoiceCallRecord, readClaudeVoiceCallLegacyPresentation } from "../chat/claudeVoiceCall";
 import { isClaudeCompactSummaryRecord } from "../chat/claudeCompactSummary";
 import { extractClaudeProgress, isClaudeProgressId } from "../chat/claudeProgress";
@@ -177,7 +179,7 @@ export interface SearchFileObservationOk {
 type SearchFileObservation =
   | SearchFileObservationOk
   | { readonly kind: "missing" }
-  | { readonly kind: "transient" };
+  | { readonly kind: "transient"; readonly claudeFork?: true };
 
 type SearchInitialFileObservation =
   | SearchFileObservation
@@ -185,6 +187,7 @@ type SearchInitialFileObservation =
 
 const SEARCH_FILE_MISSING = Object.freeze({ kind: "missing" } as const);
 const SEARCH_FILE_TRANSIENT = Object.freeze({ kind: "transient" } as const);
+const SEARCH_FORK_TRANSIENT = Object.freeze({ kind: "transient", claudeFork: true } as const);
 const SEARCH_FILE_UNCHANGED = Object.freeze({ kind: "unchanged" } as const);
 
 class SearchIndexObservationIncompleteError extends Error {
@@ -371,11 +374,13 @@ export class SearchIndexService {
       }
       if (observed.kind === "transient") {
         statMiss += 1;
-        if (session.source !== "antigravity" && !workingState.entries.has(session.cacheKey)) {
+        const previous = workingState.entries.get(session.cacheKey);
+        const drop = session.source === "antigravity" || observed.claudeFork || isClaudeForkHistorySignature(previous?.historySignature);
+        if (!drop && !previous) {
           hasUnretainedTransientObservation = true;
         }
         performanceProbe?.setOutcome("partial");
-        if (session.source === "antigravity") readableKeys.delete(session.cacheKey);
+        if (drop) readableKeys.delete(session.cacheKey);
         continue;
       }
 
@@ -387,7 +392,7 @@ export class SearchIndexService {
       let nextEntry: SearchIndexEntryV1 | undefined;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const buildStartedAt = nowMs();
-        const indexed = await buildIndexedSession(session.fsPath, {
+        const indexed = await buildStableIndexedSession(session.fsPath, {
           claudeSessionsRoot: session.source === "claude" ? session.storage.rootPath : undefined,
           indexToolContent: context.indexToolContent,
           token,
@@ -400,6 +405,7 @@ export class SearchIndexService {
         input = releaseAntigravityObservationData(input);
         buildMs += elapsedMs(buildStartedAt);
         throwIfCancelled(token);
+        if (!indexed) continue;
         let verified = await observeSearchFile(
           session,
           historyInventory,
@@ -410,7 +416,8 @@ export class SearchIndexService {
         );
         throwIfCancelled(token);
         if (verified.kind === "transient") {
-          if (session.source === "antigravity") break;
+          if (session.source === "antigravity" || verified.claudeFork || isClaudeForkHistorySignature(input.historySignature) ||
+              isClaudeForkHistorySignature(cached?.historySignature)) break;
           throw new SearchIndexObservationIncompleteError();
         }
         if (verified.kind === "ok" && areSameSearchFileObservation(input, verified)) {
@@ -465,6 +472,8 @@ export class SearchIndexService {
         historyInventory,
         "postScan",
         performanceProbe,
+        undefined,
+        token,
       );
       throwIfCancelled(token);
       if (confirmed.kind === "ok") {
@@ -474,8 +483,10 @@ export class SearchIndexService {
         continue;
       }
       if (confirmed.kind === "transient") {
-        if (session.source === "antigravity") readableKeys.delete(session.cacheKey);
-        else if (!workingState.entries.has(session.cacheKey)) {
+        const previous = workingState.entries.get(session.cacheKey);
+        if (session.source === "antigravity" || confirmed.claudeFork || isClaudeForkHistorySignature(previous?.historySignature)) {
+          readableKeys.delete(session.cacheKey);
+        } else if (!previous) {
           hasUnretainedTransientObservation = true;
         }
         continue;
@@ -713,7 +724,12 @@ export async function observeSearchFile(
       session.source === "codex" && session.meta.codexHistoryBase
         ? await resolveCodexLogicalHistoryPlan(session.fsPath, historyInventory)
         : undefined;
-    const historySignature = antigravityData ? `antigravity:${antigravityData.digest}` : historyPlan ? buildHistoryPlanSignature(historyPlan) : undefined;
+    const claudeFork = session.source === "claude" && session.meta.claudeAgent
+      ? await observeClaudeAgentFork(session.fsPath, session.storage.rootPath, { token, cancellationErrorFactory: () => new vscode.CancellationError() })
+      : undefined;
+    if (claudeFork?.signature === CLAUDE_FORK_UNAVAILABLE) return SEARCH_FORK_TRANSIENT;
+    const historySignature = antigravityData ? `antigravity:${antigravityData.digest}`
+      : historyPlan ? buildHistoryPlanSignature(historyPlan) : claudeFork?.signature;
     if (
       unchangedEntry &&
       unchangedEntry.fsPath === session.fsPath &&
@@ -732,6 +748,7 @@ export async function observeSearchFile(
       ...(antigravityData ? { antigravityData } : {}),
     };
   } catch {
+    throwIfCancelled(token);
     return SEARCH_FILE_TRANSIENT;
   }
 }
@@ -920,10 +937,20 @@ function buildHistoryPlanSignature(plan: CodexLogicalHistoryPlan): string {
   return plan.signature;
 }
 
+export async function buildStableIndexedSession(fsPath: string, options: Parameters<typeof buildIndexedSession>[1]) {
+  try {
+    return await buildIndexedSession(fsPath, { ...options, requireStableClaudeFork: true });
+  } catch (error) {
+    if (error instanceof ClaudeForkObservationIncompleteError) return undefined;
+    throw error;
+  }
+}
+
 export async function buildIndexedSession(
   fsPath: string,
   options: {
     claudeSessionsRoot?: string;
+    requireStableClaudeFork?: boolean;
     indexToolContent: SearchIndexToolContent;
     token?: vscode.CancellationToken;
     source?: SessionSource;
@@ -958,6 +985,7 @@ export async function buildIndexedSession(
   const seenClaudeNotices = new Set<string>();
   for await (const record of readSessionJsonlRecords(fsPath, source, {
     claudeSessionsRoot: options.claudeSessionsRoot,
+    requireStableClaudeFork: options.requireStableClaudeFork,
     applyCodexRollbacks: true,
     sessionInventory: options.sessionInventory,
     plan: options.historyPlan,

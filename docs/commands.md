@@ -176,6 +176,8 @@ Codex and Claude Code sub-agent histories are included in Search, History Insigh
 
 Claude Code Agent Runs includes child agents, descendants, and delegated worker forks. Child histories have independent pins, titles, and annotations.
 
+Claude Code session forks can also contain previously saved Agent Runs histories.
+
 Use **Open Parent Session** to open a sub-agent's parent session.
 
 Use the open icon on an Agent Runs node to open that history. An already open target keeps its tab mode. A new target opens in a separate tab with the source viewer's dedicated or temporary mode; the source viewer and other temporary tabs keep their contents.
@@ -235,10 +237,9 @@ Tree context-menu targets follow these rules:
 | Scope | Commands | Behavior |
 | --- | --- | --- |
 | Single session | Resume actions, CLI resume-command preparation, **Handoff to Other AI**, **Session Information**, **Custom Title...** | Always operates on the explicitly right-clicked session. |
-| Multi-session | Open in a dedicated tab, open as Markdown, edit tags/note, export, pin/unpin, hide/unhide, promote, delete | Uses the same-view multi-selection only when it contains the right-clicked row; otherwise operates on that row alone. Codex and Claude Code sessions can be mixed. |
+| Multi-session | Open in a dedicated tab, open as Markdown, edit tags/note, export, pin/unpin, hide/unhide | Uses the same-view multi-selection when it contains the right-clicked row. Otherwise it operates on that row alone. |
+| Claude Code | Delete | Uses the same selection rule. Every target must be a Claude Code session. |
 | Validated Codex multi-session | Move to Archive, Move to Codex History | Uses the same target rule as other multi-session actions, but rejects the whole selection unless every target is a Codex session in the required archive state. |
-
-**Promote to Today (Copy)** and **Delete** require every target session to be from Codex or Claude Code.
 
 Menu availability is based on the right-clicked row. Selections from History, Pinned, and Search are never combined.
 Opening multiple sessions requires confirmation and opens at most the first 10 unique sessions.
@@ -257,12 +258,11 @@ Opening multiple sessions requires confirmation and opens at most the first 10 u
 | Prepare Codex CLI Resume Command | `codexHistoryViewer.resumeSessionInCodexCli` | Creates a new terminal at the target session CWD and enters `codex resume <SESSION_ID>` without pressing Enter. |
 | Prepare Claude Code CLI Resume Command | `codexHistoryViewer.resumeSessionInClaudeCli` | Creates a new terminal at the target session CWD and enters `claude --resume <SESSION_ID>` without pressing Enter. |
 | Prepare Antigravity CLI Resume Command | `codexHistoryViewer.resumeSessionInAntigravityCli` | Creates a new terminal and enters `agy --conversation <UUID>` without pressing Enter. Requires the verified standard `~/.gemini/antigravity-cli` namespace; custom and IDE history stores are not CLI resume targets. |
-| Promote to Today (Copy) | `codexHistoryViewer.promoteSession` | Copies selected non-archived sessions into today's folder without modifying the originals. |
 | Pin | `codexHistoryViewer.pinSession` | Pins selected sessions for quick access. |
 | Unpin | `codexHistoryViewer.unpinSession` | Removes selected sessions from Pinned. |
 | Hide Sessions | `codexHistoryViewer.hideSessions` | Hides selected sessions from visible-only History, Pinned, and Search results without moving or deleting their source files. |
 | Show Sessions | `codexHistoryViewer.unhideSessions` | Makes selected hidden sessions visible again. Use the Hidden Only or All display target to select them. |
-| Delete | `codexHistoryViewer.deleteSessions` | Deletes the right-clicked session, or a same-view multi-selection that includes it (trash-first behavior by default). If Codex edit revisions exist, choose **This history only** (**Selected histories only** for multi-selection) or **Before and after edits**. Deleting only the selected JSONL may leave an older revision in the list. Separate Fork conversations remain unless also selected. Referenced history files are protected for either choice. |
+| Delete | `codexHistoryViewer.deleteSessions` | Deletes selected Claude Code sessions, using the trash by default. A year, month, or day offers Delete when it contains Claude Code sessions only. |
 | Custom Title... | `codexHistoryViewer.manageCustomTitle` | Opens the shared custom-title picker for setting or clearing a session title. |
 | Set Custom Title... | `codexHistoryViewer.setCustomTitle` | Sets an extension-local display title for the selected session. |
 | Clear Custom Title | `codexHistoryViewer.clearCustomTitle` | Removes the extension-local custom title from the selected session. |
@@ -306,13 +306,12 @@ Recreate an existing handoff file to include this input; reusing a previously ge
 | Project Association... | `codexHistoryViewer.manageProjectAssociation` | Selects a project and manages its workspace or project association, display mode, and association target. |
 | Clear Project Association... | `codexHistoryViewer.clearProjectAssociation` | Selects a project and removes its applicable project association after confirmation. |
 
-## Import and Export
+## Session Export
 
 | Command (EN label) | Command ID | Description |
 | --- | --- | --- |
 | Export Sessions... | `codexHistoryViewer.exportSessions` | Exports selected original Codex/Claude Code data with metadata, sanitized Markdown, or metadata-only JSON. Native Antigravity databases cannot be exported. |
-| Import Sessions... | `codexHistoryViewer.importSessions` | Restores Codex/Claude Code data from a directory with selectable scope and duplicate-ID handling, or merges metadata-only JSON into uniquely matched current sessions, including Antigravity. Native Antigravity databases cannot be imported. |
 
-Original-data export and import support Codex `.jsonl.zst` histories and preserve their compressed format. When overwriting a history stored in the other format, import converts the incoming data to the destination's format before replacing it. The extension reads compressed data locally with its bundled Zstandard decoder during import and Markdown export. See [Security Policy](../SECURITY.md#compressed-codex-histories) for decoder details.
+Original-data export preserves Codex `.jsonl.zst` histories. Markdown export reads compressed data with the bundled Zstandard decoder. [Decoder details](../SECURITY.md#compressed-codex-histories)
 
-Markdown output includes saved Claude Code progress updates, thinking text, additional user input, supported voice call transcripts, named plugin notes, and automatic model switch notices. Read-only marks from the Claude Code extension are not part of this extension's bookmark metadata and are not included in metadata exports or restored by **Import Sessions**.
+Markdown output includes saved Claude Code progress updates, thinking text, additional user input, supported voice call transcripts, named plugin notes, and automatic model switch notices. Metadata exports include only bookmarks created in Codex History Viewer.

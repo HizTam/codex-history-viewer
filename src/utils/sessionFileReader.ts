@@ -1,10 +1,8 @@
 import * as fs from "node:fs";
-import { open, stat, rename, unlink, type FileHandle } from "node:fs/promises";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 
 const MAX_DECODED_BYTES = 1024 * 1024 * 1024;
 // Small compressed inputs bound each synchronous WASM call, including highly repetitive data.
@@ -24,54 +22,9 @@ export function openSessionFileForRead(fsPath: string): Promise<FileHandle> {
 }
 
 interface WasmDecoder {
-  compress(bytes: Uint8Array): Uint8Array;
   resetDecompression(): void;
   decompressChunk(bytes: Uint8Array): Uint8Array;
   decompressEnd(): void;
-}
-
-// An explicit import may overwrite a history in another storage format. Keep the destination
-// format and replace it only after the complete conversion succeeds; this is not a read cache.
-export async function importSessionWithDestinationFormat(source: string, destination: string): Promise<void> {
-  const originalSource = await stat(source);
-  const originalDestination = await stat(destination);
-  const temporary = `${destination}.import-${randomUUID()}.tmp`;
-  try {
-    const input = isCompressedSessionFile(destination) ? encodePlainSession(source) : readCompressedBytes(source);
-    await pipeline(Readable.from(input), fs.createWriteStream(temporary, { flags: "wx" }));
-    const currentSource = await stat(source);
-    const currentDestination = await stat(destination);
-    if (currentSource.size !== originalSource.size || currentSource.mtimeMs !== originalSource.mtimeMs ||
-        currentDestination.size !== originalDestination.size || currentDestination.mtimeMs !== originalDestination.mtimeMs) {
-      throw new Error("Import files changed during conversion.");
-    }
-    await rename(temporary, destination);
-  } finally {
-    try { await unlink(temporary); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  }
-}
-
-async function* encodePlainSession(fsPath: string): AsyncGenerator<Uint8Array> {
-  const previous = wasmQueue;
-  let release!: () => void;
-  wasmQueue = new Promise<void>(resolve => { release = resolve; });
-  await previous;
-  let input: fs.ReadStream | undefined;
-  try {
-    const runtime = require("../vendor/zstd.cjs") as { Zstd: { load(): Promise<WasmDecoder> } };
-    const decoder = await runtime.Zstd.load();
-    input = fs.createReadStream(fsPath, { highWaterMark: 64 * 1024 });
-    let wrote = false;
-    for await (const chunk of input) {
-      // Independent bounded frames avoid retaining the entire imported file in memory.
-      yield decoder.compress(chunk as Buffer);
-      wrote = true;
-      await new Promise<void>(resolve => setImmediate(resolve));
-    }
-    if (!wrote) yield decoder.compress(new Uint8Array());
-  } finally { input?.destroy(); release(); }
 }
 
 export interface SessionFileReadOptions {

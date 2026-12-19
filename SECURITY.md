@@ -1,6 +1,6 @@
 # Security Policy
 
-Last updated: 2026-12-14
+Last updated: 2026-12-19
 
 ## Supported Versions
 
@@ -8,7 +8,8 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 
 | Version | Security status |
 | --- | --- |
-| 3.0.3 and later | Recommended. Includes the DOMPurify security update, the Zstandard fix for CVE-2026-124851, and the [build-only `minimatch` fix](#development-dependency-advisories). |
+| 3.2.0 and later | Recommended. Includes the [build-only `semver` fix](#development-dependency-advisories) along with the security updates below. |
+| 3.0.3 through 3.1.x | Includes the DOMPurify security update, the Zstandard fix for CVE-2026-124851, and the [build-only `minimatch` fix](#development-dependency-advisories). |
 | 3.0.2 | Includes the Zstandard and packaging fixes. Upgrade to 3.0.3 or later for the DOMPurify update. |
 | 3.0.1 | Includes the Zstandard fix for CVE-2026-124851 and the renderer updates. The 3.0.1 source uses `minimatch@10.2.6` for VSIX packaging. Use 3.0.2 or later for the packaging fix. |
 | 2.19.0 through 3.0.0 | Includes the previous Markdown, diagram-rendering, and development toolchain updates. Upgrade to 3.0.1 or later for the Zstandard fix. |
@@ -21,7 +22,7 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 | 1.2.2 through 2.7.x | Does not include all current Markdown and KaTeX dependency security updates; upgrade to 3.0.1 or later. |
 | 1.2.1 and earlier | Do not install or redistribute historical VSIX files. |
 
-## Dependencies Bundled in 3.1.0
+## Dependencies Bundled in 3.2.0
 
 | Component | Bundled version | Use |
 | --- | --- | --- |
@@ -46,8 +47,9 @@ This notice concerns the development/build runtime. Installed extensions run on 
 
 ### Development dependency advisories
 
-As of 2026-12-02, the development dependencies used through the VSIX packaging tool, `@vscode/vsce`, have the following advisory status:
+The VSIX packaging tool, `@vscode/vsce`, uses the following patched development dependencies:
 
+- Codex History Viewer 3.2.0 resolves `semver` to 7.8.6, which fixes the range-parsing denial of service described in [CVE-2026-137201 / GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
 - Codex History Viewer 3.0.2 pins `minimatch@11.0.10` through an override scoped to `@vscode/vsce`. This version is outside the affected ranges for [CVE-2026-118764](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [CVE-2026-140006](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 - `qs`, used through `typed-rest-client`, is updated from 6.16.0 to 6.17.1 in Codex History Viewer 2.20.2, resolving [GHSA-6pq8-jhm2-2vcw](https://github.com/advisories/GHSA-6pq8-jhm2-2vcw). The updated version is outside the advisory's affected range.
 
@@ -137,13 +139,11 @@ The reference-definition issue can cause quadratic processing of an unclosed mul
 
 ### Compressed Codex histories
 
-Version 3.0.1 bundles [Zstandard 1.6.0](https://github.com/meta/zstd/releases/tag/v1.6.0), which fixes [CVE-2026-124851](https://github.com/advisories/GHSA-8hpw-86q9-rgx9), an information disclosure issue in streaming decompression. The update covers both history reads and the metadata and conversion paths used by **Import Sessions**. Upgrade to 3.0.1 or later from releases that bundle Zstandard 1.5.7, including 3.0.0.
+Version 3.0.1 bundles [Zstandard 1.6.0](https://github.com/meta/zstd/releases/tag/v1.6.0), which fixes [CVE-2026-124851](https://github.com/advisories/GHSA-8hpw-86q9-rgx9), an information disclosure issue in streaming decompression. Upgrade to 3.0.1 or later from releases that bundle Zstandard 1.5.7, including 3.0.0.
 
 Support for `.jsonl.zst` histories is experimental and disabled by default. When enabled, compressed session content is treated as untrusted input and decoded locally using bundled WebAssembly. Reading does not launch an external decompression command, download executable code, or write a decompressed copy of the history to disk. Existing search and analysis caches still retain derived data.
 
 The reader processes compressed input incrementally, enforces a 1 GiB decoded-data limit per file read, and sets a 128 MiB maximum window. The WASM module imports no host APIs and has a 256 MiB linear memory limit. The reader checks cancellation, yields between decoding work, and stops on invalid or truncated streams. Parsed session models and indexes have separate memory costs. The setting carries a resource-impact badge.
-
-An explicitly requested import can convert incoming session data to an existing destination's storage format. It writes a temporary file and checks for source or destination changes before replacing the destination. This temporary file belongs to the import operation and is not a persistent decompression cache.
 
 ### Search indexes and local cached data
 
@@ -174,6 +174,10 @@ The extension resolves Codex thread links through the verified local history inv
 ### Codex usage-limit and credit displays
 
 The optional usage-limit and credit displays read values already recorded in local Codex session history. These displays do not access provider APIs or authentication files. The values are recorded snapshots and may differ from the current remaining allowance or credit balance.
+
+### Claude Code histories copied by session forks
+
+When reading histories copied by a Claude Code session fork, the reader verifies the agent's relationship using the current parent history and matching tool-call metadata. Files used for verification must be regular files inside the configured Claude Code history root.
 
 ### Claude Code bookmarks, progress text, additional user input, and notifications
 

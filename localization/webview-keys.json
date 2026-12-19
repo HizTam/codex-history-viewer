@@ -62,6 +62,7 @@
       "copyResumeTooltip": "chat.tooltip.copyResume",
       "reload": "chat.button.reload",
       "nativeSourceUnavailable": "chat.antigravitySourceUnavailable",
+      "questionWaiting": "chat.questionWaiting",
       "reloadTooltip": "chat.tooltip.reload",
       "scrollTop": "chat.button.scrollTop",
       "scrollTopTooltip": "chat.tooltip.scrollTop",

@@ -1,4 +1,4 @@
-import { resolveClaudeAgentHistory } from "../sessions/claudeAgentHistory";
+import { readClaudeAgentSnapshot, resolveClaudeAgentHistory } from "../sessions/claudeAgentHistory";
 import { isClaudeVoiceCallRecord, readClaudeVoiceCallLegacyPresentation } from "../chat/claudeVoiceCall";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -483,9 +483,11 @@ async function parseClaudeSession(
   throwIfCancelled(token);
   const pastedPromptResolver = await createClaudePastedPromptResolver(session.fsPath);
   throwIfCancelled(token);
-  const agentProjection = await resolveClaudeAgentHistory(session.fsPath, { token, claudeSessionsRoot: session.storage.rootPath });
-  const stream = fs.createReadStream(session.fsPath, { encoding: "utf8" });
-  const lines = readJsonlLines(stream, { token, cancellationErrorFactory: () => new vscode.CancellationError() });
+  const cancellationErrorFactory = () => new vscode.CancellationError();
+  const agentProjection = await resolveClaudeAgentHistory(session.fsPath, { token, cancellationErrorFactory, claudeSessionsRoot: session.storage.rootPath });
+  const snapshot = agentProjection?.snapshot;
+  const stream = snapshot ? undefined : fs.createReadStream(session.fsPath, { encoding: "utf8" });
+  const lines = snapshot ? readClaudeAgentSnapshot(snapshot) : readJsonlLines(stream!, { token, cancellationErrorFactory });
   let messageIndex = 0;
   let lineIndex = 0;
 
@@ -535,7 +537,7 @@ async function parseClaudeSession(
       }
     }
   } finally {
-    stream.close();
+    stream?.close();
   }
 
   for (const operation of changes.operations) {

@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { ClaudeForkObservationIncompleteError } from "../sessions/claudeAgentHistory";
 import { isClaudeVoiceCallRecord } from "../chat/claudeVoiceCall";
 import { extractClaudeTerminalOutput } from "../chat/claudeTerminalOutput";
 import {
@@ -88,6 +89,7 @@ export interface SessionAnalysisAdapterInput {
   mtimeMs: number;
   size: number;
   claudeSessionsRoot: string;
+  requireStableClaudeFork?: boolean;
   sessionInventory?: readonly SessionSummary[];
   historyPlan?: CodexLogicalHistoryPlan;
   historySignature?: string;
@@ -339,6 +341,7 @@ export async function analyzeSessionFile(input: SessionAnalysisAdapterInput): Pr
       input.performanceProbe?.setOutcome("cancelled");
       throw input.cancellationErrorFactory?.() ?? error;
     }
+    if (error instanceof ClaudeForkObservationIncompleteError) throw error;
     input.performanceProbe?.setOutcome("failed");
     return buildFailedEntry(input, error);
   }
@@ -847,6 +850,7 @@ async function runAnalysisRecordPipeline(
   let claudeAgentPartial = false;
   for await (const envelope of readAnalysisRecordEnvelopes(session.fsPath, session.source, {
     claudeSessionsRoot: input.claudeSessionsRoot,
+    requireStableClaudeFork: input.requireStableClaudeFork,
     applyCodexRollbacks: true,
     onClaudeAgentPartial: () => { claudeAgentPartial = true; },
     sessionInventory: input.sessionInventory,

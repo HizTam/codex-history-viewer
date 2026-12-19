@@ -1,4 +1,5 @@
-import { getClaudeAgentDependencyStamp } from "../sessions/claudeAgentHistory";
+import { ClaudeForkObservationIncompleteError, getClaudeAgentDependencyStamp } from "../sessions/claudeAgentHistory";
+import { CLAUDE_FORK_UNAVAILABLE, isClaudeForkHistorySignature } from "../sessions/claudeAgentFork";
 import * as fs from "node:fs/promises";
 import * as vscode from "vscode";
 import { STORAGE_CONTRACT_FINGERPRINT } from "../generated/storageContractFingerprint";
@@ -228,7 +229,8 @@ export class SessionAnalysisIndexService {
       }
       const entries = sessions.flatMap((session) => {
         const entry = this.cache?.entries[session.cacheKey];
-        return entry && isEntryForSession(entry, session) ? [entry] : [];
+        // Fork entries require a fresh dependency check before they can be displayed.
+        return entry && !isClaudeForkHistorySignature(entry.historySignature) && isEntryForSession(entry, session) ? [entry] : [];
       });
       return { entries, generatedAtIso: this.cache.generatedAtIso };
     });
@@ -417,27 +419,22 @@ export class SessionAnalysisIndexService {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const stat = await statSessionFile(session.fsPath);
         const historyPlan = await resolveHistoryPlan(session, historyInventory);
-        const antigravityData = await observeAntigravityAnalysisInput(session, this.createSharedBuildAnalysisToken(job, cacheKey));
-        const historySignature = historyPlan ? buildHistoryPlanSignature(historyPlan)
-          : session.source === "antigravity" ? antigravityAnalysisSignature(antigravityData)
-          : session.source === "claude" ? await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath) : undefined;
-        this.pruneCancelledSharedBuildConsumers(job);
-        if (!hasActiveSharedBuildConsumer(job)) throw new SessionAnalysisCancelledError();
-        if (!isSharedBuildCacheKeyRequested(job, cacheKey)) break;
-        const cached = cache.entries[cacheKey];
-        if (cached && stat && isEntryFresh(
-          cached,
-          session,
-          stat.mtimeMs,
-          stat.size,
-          historySignature,
-        )) {
-          outcome = { entry: cached, cacheHit: true };
-          break;
-        }
-
         const analysisToken = this.createSharedBuildAnalysisToken(job, cacheKey);
+        let historySignature: string | undefined;
         try {
+          const antigravityData = await observeAntigravityAnalysisInput(session, analysisToken);
+          historySignature = historyPlan ? buildHistoryPlanSignature(historyPlan)
+            : session.source === "antigravity" ? antigravityAnalysisSignature(antigravityData)
+            : session.source === "claude" ? await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath,
+              { token: analysisToken, cancellationErrorFactory: () => new SessionAnalysisCancelledError() }) : undefined;
+          this.pruneCancelledSharedBuildConsumers(job);
+          if (!hasActiveSharedBuildConsumer(job)) throw new SessionAnalysisCancelledError();
+          if (!isSharedBuildCacheKeyRequested(job, cacheKey)) break;
+          const cached = cache.entries[cacheKey];
+          if (cached && stat && isEntryFresh(cached, session, stat.mtimeMs, stat.size, historySignature)) {
+            outcome = { entry: cached, cacheHit: true };
+            break;
+          }
           const entry = await this.getOrBuildEntry(
             session,
             stat,
@@ -666,7 +663,8 @@ export class SessionAnalysisIndexService {
         const antigravityData = await observeAntigravityAnalysisInput(session, options.token);
         const historySignature = historyPlan ? buildHistoryPlanSignature(historyPlan)
           : session.source === "antigravity" ? antigravityAnalysisSignature(antigravityData)
-          : session.source === "claude" ? await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath) : undefined;
+          : session.source === "claude" ? await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath,
+            { token: options.token, cancellationErrorFactory: () => new SessionAnalysisCancelledError() }) : undefined;
         const cached = cache.entries[session.cacheKey];
         if (cached && stat && isEntryFresh(
           cached,
@@ -862,6 +860,7 @@ export class SessionAnalysisIndexService {
     token?: AnalysisCancellationToken,
     antigravityData?: AntigravitySessionData,
   ): Promise<SessionAnalysisEntry> {
+    if (historySignature === CLAUDE_FORK_UNAVAILABLE) throw new SessionAnalysisInputChangedError();
     const inFlightKey = [
       session.cacheKey,
       historySignature ?? "",
@@ -881,6 +880,7 @@ export class SessionAnalysisIndexService {
       mtimeMs: stat?.mtimeMs ?? 0,
       size: stat?.size ?? 0,
       claudeSessionsRoot: config.claudeSessionsRoot,
+      requireStableClaudeFork: true,
       sessionInventory,
       historyPlan,
       historySignature,
@@ -897,10 +897,13 @@ export class SessionAnalysisIndexService {
       : stat?.size;
     const exceedsFileSizeLimit =
       analysisInputSize !== undefined && !isSessionAnalysisFileSizeSupported(analysisInputSize);
-    const build = exceedsFileSizeLimit
+    const build = (exceedsFileSizeLimit
       ? Promise.resolve(buildUnsupportedSessionAnalysisEntry(input, "fileSizeLimit"))
       : session.source === "antigravity" ? analyzeSessionFile(input)
-      : (session.source === "codex" ? this.codexAdapter : this.claudeAdapter).analyze(input);
+      : (session.source === "codex" ? this.codexAdapter : this.claudeAdapter).analyze(input)).catch((error: unknown) => {
+        if (error instanceof ClaudeForkObservationIncompleteError) throw new SessionAnalysisInputChangedError();
+        throw error;
+      });
     this.inFlightByCacheKey.set(inFlightKey, build);
     try {
       const entry = await build;
@@ -1481,6 +1484,7 @@ function isEntryFresh(
   const parserVersion =
     session.source === "codex" ? SESSION_ANALYSIS_CODEX_PARSER_VERSION : session.source === "antigravity" ? SESSION_ANALYSIS_ANTIGRAVITY_PARSER_VERSION : SESSION_ANALYSIS_CLAUDE_PARSER_VERSION;
   return (
+    historySignature !== CLAUDE_FORK_UNAVAILABLE &&
     isEntryForSession(entry, session) &&
     entry.mtimeMs === mtimeMs &&
     entry.size === size &&
@@ -1546,7 +1550,8 @@ async function isAnalysisInputStable(
   token?: AnalysisCancellationToken,
 ): Promise<boolean> {
   if (session.source === "antigravity") return historySignature === antigravityAnalysisSignature(await observeAntigravityAnalysisInput(session, token));
-  if (session.source === "claude" && historySignature !== await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath)) return false;
+  if (session.source === "claude" && historySignature !== await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath,
+    { token, cancellationErrorFactory: () => new SessionAnalysisCancelledError() })) return false;
   if (!historyPlan) {
     return areSameAnalysisFileStamp(initialStat, await statSessionFile(session.fsPath));
   }

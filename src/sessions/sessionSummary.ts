@@ -1,6 +1,6 @@
 import { readClaudeAgentMetadata, claudeAgentIdentity, parseClaudeAgentPath } from "../agents/claudeAgentMetadata";
 import { isClaudeVoiceCallRecord } from "../chat/claudeVoiceCall";
-import { resolveClaudeAgentHistory } from "./claudeAgentHistory";
+import { readClaudeAgentSnapshot, resolveClaudeAgentHistory } from "./claudeAgentHistory";
 import { createSessionReadStream, hasValidSessionUtf8, readJsonlLines } from "../utils/sessionFileReader";
 import { CodexAnswerVisibility } from "./codexAnswerVisibility";
 import * as path from "node:path";
@@ -415,6 +415,7 @@ async function scanPhysicalSessionSummary(
   token?: SessionJsonlReadOptions["token"],
   cancellationErrorFactory?: SessionJsonlReadOptions["cancellationErrorFactory"],
   claudeSessionsRoot?: string,
+  requireStableClaudeFork?: boolean,
 ): Promise<PhysicalSessionSummaryScan> {
   throwIfSummaryScanCancelled(token, cancellationErrorFactory);
   const pastedPromptResolver = await createClaudePastedPromptResolver(fsPath);
@@ -436,10 +437,11 @@ async function scanPhysicalSessionSummary(
   let claudeRenameTitle: string | undefined;
 
   performanceProbe?.add("segmentCount");
-  performanceProbe?.add("streamOpenCount");
-  const agentProjection = await resolveClaudeAgentHistory(fsPath, { token, cancellationErrorFactory, performanceProbe, claudeSessionsRoot });
-  const stream = createSessionReadStream(fsPath, { token });
-  const lines = readJsonlLines(stream, { token, cancellationErrorFactory });
+  const agentProjection = await resolveClaudeAgentHistory(fsPath, { token, cancellationErrorFactory, performanceProbe, claudeSessionsRoot, requireStableClaudeFork });
+  const snapshot = agentProjection?.snapshot;
+  const stream = snapshot ? undefined : createSessionReadStream(fsPath, { token });
+  if (stream) performanceProbe?.add("streamOpenCount");
+  const lines = snapshot ? readClaudeAgentSnapshot(snapshot) : readJsonlLines(stream!, { token, cancellationErrorFactory });
   const answerVisibility = new CodexAnswerVisibility();
   let codexProtectedAnswers = false;
   let metadataOnlyCandidate = true;
@@ -522,7 +524,7 @@ async function scanPhysicalSessionSummary(
       }
     }
   } finally {
-    stream.destroy();
+    stream?.destroy();
   }
 
   let codexMetadataOnly = metadataOnlyCandidate && metadataRecordSeen;
@@ -617,6 +619,7 @@ export async function buildSessionSummary(params: {
   performanceProbe?: PerformanceProbe;
   token?: SessionJsonlReadOptions["token"];
   cancellationErrorFactory?: SessionJsonlReadOptions["cancellationErrorFactory"];
+  requireStableClaudeFork?: boolean;
 }): Promise<SessionSummary | null> {
   const { sessionsRoot, fsPath, previewMaxMessages, timeZone } = params;
   const sourceRoot = params.sourceRoot ?? sessionsRoot;
@@ -649,6 +652,7 @@ export async function buildSessionSummary(params: {
     params.token,
     params.cancellationErrorFactory,
     sourceRoot,
+    params.requireStableClaudeFork,
   );
   const readMeta = scan.meta ?? {};
   const source = detectSessionSource(readMeta, fsPath);

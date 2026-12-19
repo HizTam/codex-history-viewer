@@ -37,6 +37,7 @@ export type AnalysisRecordEnvelope =
     });
 
 export interface AnalysisRecordPipelineOptions {
+  readonly requireStableClaudeFork?: boolean;
   readonly claudeSessionsRoot?: string;
   readonly onClaudeAgentPartial?: () => void;
   readonly applyCodexRollbacks?: boolean;

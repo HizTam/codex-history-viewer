@@ -606,14 +606,6 @@
     {
       "expandLocales": false,
       "value": {
-        "command": "codexHistoryViewer.promoteSession",
-        "title": "%cmd.promoteSession%",
-        "category": "%cmd.category%"
-      }
-    },
-    {
-      "expandLocales": false,
-      "value": {
         "command": "codexHistoryViewer.restoreArchivedSession",
         "title": "%cmd.restoreArchivedSession%",
         "category": "%cmd.category%",
@@ -1009,13 +1001,6 @@
       "titleKey": "ui.command.createHandoffFile",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.createHandoffFile"
-      }
-    },
-    {
-      "expandLocales": true,
-      "titleKey": "ui.command.promoteSession",
-      "value": {
-        "command": "codexHistoryViewer.ui.{locale}.promoteSession"
       }
     },
     {
@@ -1432,15 +1417,6 @@
     {
       "expandLocales": false,
       "value": {
-        "command": "codexHistoryViewer.importSessions",
-        "title": "%cmd.importSessions%",
-        "category": "%cmd.category%",
-        "icon": "$(cloud-upload)"
-      }
-    },
-    {
-      "expandLocales": false,
-      "value": {
         "command": "codexHistoryViewer.searchRunPreset",
         "title": "%cmd.searchRunPreset%",
         "category": "%cmd.category%",
@@ -1609,14 +1585,6 @@
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.exportSessions",
         "icon": "$(export)"
-      }
-    },
-    {
-      "expandLocales": true,
-      "titleKey": "ui.command.importSessions",
-      "value": {
-        "command": "codexHistoryViewer.ui.{locale}.importSessions",
-        "icon": "$(cloud-upload)"
       }
     },
     {
@@ -3152,14 +3120,6 @@
       "expandLocales": true,
       "menu": "commandPalette",
       "value": {
-        "command": "codexHistoryViewer.ui.{locale}.promoteSession",
-        "when": "false"
-      }
-    },
-    {
-      "expandLocales": true,
-      "menu": "commandPalette",
-      "value": {
         "command": "codexHistoryViewer.ui.{locale}.restoreArchivedSession",
         "when": "false"
       }
@@ -3561,14 +3521,6 @@
       "menu": "commandPalette",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.exportSessions",
-        "when": "false"
-      }
-    },
-    {
-      "expandLocales": true,
-      "menu": "commandPalette",
-      "value": {
-        "command": "codexHistoryViewer.ui.{locale}.importSessions",
         "when": "false"
       }
     },
@@ -5064,15 +5016,6 @@
       "expandLocales": true,
       "menu": "view/title",
       "value": {
-        "command": "codexHistoryViewer.ui.{locale}.importSessions",
-        "when": "view == codexHistoryViewer.controlView && {localeCondition}",
-        "group": "navigation@2"
-      }
-    },
-    {
-      "expandLocales": true,
-      "menu": "view/title",
-      "value": {
         "command": "codexHistoryViewer.ui.{locale}.undoLastAction",
         "when": "view == codexHistoryViewer.controlView && {localeCondition}",
         "group": "navigation@3"
@@ -5991,15 +5934,6 @@
       "expandLocales": true,
       "menu": "view/item/context",
       "value": {
-        "command": "codexHistoryViewer.ui.{locale}.promoteSession",
-        "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && {localeCondition}",
-        "group": "1_actions"
-      }
-    },
-    {
-      "expandLocales": true,
-      "menu": "view/item/context",
-      "value": {
         "command": "codexHistoryViewer.ui.{locale}.pinSession",
         "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && {localeCondition}",
         "group": "1_actions"
@@ -6037,7 +5971,7 @@
       "menu": "view/item/context",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.deleteSessions",
-        "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && {localeCondition}",
+        "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && {localeCondition}",
         "group": "2_actions"
       }
     },
@@ -6064,7 +5998,7 @@
       "menu": "view/item/context",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.deleteSessions",
-        "when": "(viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && {localeCondition}",
+        "when": "viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.claudeOnly$/ && {localeCondition}",
         "group": "2_actions"
       }
     },
@@ -6073,7 +6007,7 @@
       "menu": "view/item/context",
       "value": {
         "command": "codexHistoryViewer.ui.{locale}.exportSessions",
-        "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && {localeCondition}",
+        "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.claudeOnly)?$/) && {localeCondition}",
         "group": "1_actions"
       }
     },
@@ -6991,11 +6925,6 @@
     },
     {
       "expandLocales": true,
-      "id": "codexHistoryViewer.ui.{locale}.promoteSession",
-      "target": "codexHistoryViewer.promoteSession"
-    },
-    {
-      "expandLocales": true,
       "id": "codexHistoryViewer.ui.{locale}.restoreArchivedSession",
       "target": "codexHistoryViewer.restoreArchivedSession"
     },
@@ -7593,11 +7522,6 @@
       "expandLocales": true,
       "id": "codexHistoryViewer.ui.{locale}.exportSessions",
       "target": "codexHistoryViewer.exportSessions"
-    },
-    {
-      "expandLocales": true,
-      "id": "codexHistoryViewer.ui.{locale}.importSessions",
-      "target": "codexHistoryViewer.importSessions"
     },
     {
       "expandLocales": true,
