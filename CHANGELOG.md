@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.2.0] - 2026-12-19
+
+> **Important changes to history import and Codex deletion**
+>
+> Session history and session metadata import are paused for all sources. Codex keeps a separate history database, and restoring split history files directly can leave the database and the files out of sync. We have yet to verify a supported way to rebuild the database from restored files. We will reconsider history import when we can verify a restore method that keeps the provider's history consistent. [Issue 33](https://github.com/HizTam/codex-history-viewer/issues/33)
+>
+> Direct Codex history deletion is paused. We plan to bring back deletion through the official Codex operation in a future release. You can still export histories, use **Move to Archive** and **Move to Codex History** for Codex sessions, and use **Hide Sessions** to hide them in this extension.
+
+### Changed
+
+- Removed **Promote to Today (Copy)**.
+- Improved the Session Viewer display.
+
+### Fixed
+
+- Fixed missing entries in agent histories copied by Claude Code session forks.
+- Fixed SQLite cache errors during search cancellation and concurrent indexing.
+
+### Security
+
+- Updated the build-only `semver` dependency to 7.8.6. [CVE-2026-137201](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ## [3.1.0] - 2026-12-14
 
 ### Added

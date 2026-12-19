@@ -1,10 +1,12 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { isReadOnlyNativeSession } from "../sessions/sessionMutationPolicy";
-import type { CodexHistoryViewerConfig } from "../settings";
+import { isClaudeDeletionCandidate } from "../sessions/sessionMutationPolicy";
+import { isSafeClaudeFile } from "../agents/claudeAgentMetadata";
+import { isSourceInventoryComplete, sourceInventoryConfigKey } from "../sessions/sourceInventory";
+import { getConfig, type CodexHistoryViewerConfig } from "../settings";
 import type { HistoryIndex, SessionSummary } from "../sessions/sessionTypes";
 import { t } from "../i18n";
-import { normalizeCacheKey } from "../utils/fsUtils";
+import { normalizeCacheKey, normalizeFsPathKey } from "../utils/fsUtils";
 import { DayNode, MonthNode, SearchHitNode, SearchSessionNode, SessionNode, YearNode } from "../tree/treeNodes";
 import type { PinStore } from "./pinStore";
 import {
@@ -60,7 +62,7 @@ export async function deleteSessionsWithConfirmation(params: {
   config: CodexHistoryViewerConfig;
   pinStore: PinStore;
   globalStorageUri: vscode.Uri;
-  refreshHistoryIndex?: () => Promise<HistoryIndex>;
+  refreshHistoryIndex?: () => Promise<HistoryIndex | undefined>;
 }): Promise<DeleteSessionsResult | null> {
   const { element, selection, historyIndex, config, globalStorageUri } = params;
 
@@ -68,15 +70,25 @@ export async function deleteSessionsWithConfirmation(params: {
   const candidates = new Map<string, SessionSummary>();
   for (const target of targets) {
     const sessions = collectSessionsFromTarget(historyIndex, target);
-    if (sessions.some(isReadOnlyNativeSession)) { void vscode.window.showErrorMessage(t("app.antigravityReadOnlyOperation")); return null; }
+    if (!sessions.length || sessions.some(session => !isClaudeDeletionCandidate(session))) {
+      void vscode.window.showInformationMessage(t("app.deleteClaudeOnly"));
+      return null;
+    }
     for (const session of sessions) candidates.set(normalizeCacheKey(session.fsPath), session);
   }
   const selected = [...candidates.values()].flatMap((session) => {
     const current = findSessionHistorySource(historyIndex, session.cacheKey);
-    return current?.identityKey === session.identityKey ? [current] : [];
+    return current?.identityKey === session.identityKey &&
+      normalizeFsPathKey(current.fsPath) === normalizeFsPathKey(session.fsPath) ? [current] : [];
   });
-  if (selected.length === 0) return null;
-  if (selected.some(isReadOnlyNativeSession)) { void vscode.window.showErrorMessage(t("app.antigravityReadOnlyOperation")); return null; }
+  if (selected.length === 0 || selected.length !== candidates.size) return null;
+  const configKey = sourceInventoryConfigKey(config, "claude");
+  if (!isSourceInventoryComplete(historyIndex.sourceInventoryStates, "claude", config) ||
+      selected.some(session => !isClaudeDeletionCandidate(session) ||
+        normalizeFsPathKey(session.storage.rootPath) !== normalizeFsPathKey(config.claudeSessionsRoot))) {
+    void vscode.window.showInformationMessage(t("app.deleteClaudeOnly"));
+    return null;
+  }
   let historyInventory = historyIndex.historySources ?? historyIndex.sessions;
   let sessions = collectCodexRolloutDeletionTargets(selected, historyInventory);
   const count = selected.length;
@@ -92,9 +104,21 @@ export async function deleteSessionsWithConfirmation(params: {
   if (params.refreshHistoryIndex) {
     try {
       const refreshed = await params.refreshHistoryIndex();
+      if (!refreshed || configKey !== sourceInventoryConfigKey(getConfig(), "claude") ||
+          !isSourceInventoryComplete(refreshed.sourceInventoryStates, "claude", config)) {
+        throw new Error("The Claude history inventory is unavailable.");
+      }
+      for (const target of targets) {
+        const before = collectSessionsFromTarget(historyIndex, target);
+        const after = collectSessionsFromTarget(refreshed, target);
+        if (deletionTargetSignature(before) !== deletionTargetSignature(after)) {
+          throw new Error("The confirmed selection changed.");
+        }
+      }
       const nextSelected = selected.flatMap((session) => {
         const current = findSessionHistorySource(refreshed, session.cacheKey);
-        return current?.identityKey === session.identityKey ? [current] : [];
+        return current?.identityKey === session.identityKey && isClaudeDeletionCandidate(current) &&
+          normalizeFsPathKey(current.fsPath) === normalizeFsPathKey(session.fsPath) ? [current] : [];
       });
       if (nextSelected.length !== selected.length) {
         throw new Error("The selected history changed.");
@@ -119,7 +143,14 @@ export async function deleteSessionsWithConfirmation(params: {
   }
 
   const useTrash = config.deleteUseTrash;
-  if (sessions.some(isReadOnlyNativeSession)) { void vscode.window.showErrorMessage(t("app.antigravityReadOnlyOperation")); return null; }
+  // Direct provider file deletion is restricted to Claude histories at the write boundary.
+  if (sessions.some(session => !isClaudeDeletionCandidate(session))) return null;
+  for (const session of sessions) {
+    if (!await isSafeClaudeFile(session.fsPath, config.claudeSessionsRoot)) {
+      void vscode.window.showErrorMessage(t("app.deleteHistoryChanged"));
+      return null;
+    }
+  }
   const quarantineDir = vscode.Uri.joinPath(globalStorageUri, "deleted");
   const undoDir = vscode.Uri.joinPath(globalStorageUri, "undo-delete");
   await vscode.workspace.fs.createDirectory(quarantineDir);
@@ -132,7 +163,10 @@ export async function deleteSessionsWithConfirmation(params: {
   );
   const undoItems: DeletedSessionUndoItem[] = [];
   for (const s of deletionPlan.orderedTargets) {
-    if (isReadOnlyNativeSession(s)) throw new Error(t("app.antigravityReadOnlyOperation"));
+    if (configKey !== sourceInventoryConfigKey(getConfig(), "claude") || !await isSafeClaudeFile(s.fsPath, config.claudeSessionsRoot)) {
+      failedOrSkippedKeys.add(s.cacheKey);
+      continue;
+    }
     const dependencyKeys = deletionPlan.dependencyKeysByTarget.get(s.cacheKey) ?? [];
     let dependencyFailed = false;
     for (const cacheKey of dependencyKeys) {

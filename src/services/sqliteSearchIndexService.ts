@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isClaudeForkHistorySignature } from "../sessions/claudeAgentFork";
 import { normalizeFsPathKey } from "../utils/fsUtils";
 import * as vscode from "vscode";
 import { STORAGE_CONTRACT_FINGERPRINT } from "../generated/storageContractFingerprint";
@@ -9,7 +10,7 @@ import { getFoldingRuntimeKey, isRecord, SqliteCacheError, sqliteInteger } from 
 import type { SqliteCacheContext, SqliteCacheEntry, SqliteReuseMessage, SqliteStageRecord } from "../storage/sqliteCacheTypes";
 import { ALL_SEARCH_CANDIDATES, SearchIndexGenerationMismatchError, validateSearchReadOptions,
   type SearchIndexPreparedSnapshot, type SearchIndexReadSnapshot, type SearchIndexReadTicket, type SearchIndexScanReader, type SearchIndexReadOptions } from "./searchIndexReader";
-import { areSameSearchFileObservation, releaseAntigravityObservationData, buildIndexedSession, isValidCacheEntry, isValidIndexedSearchMessage, isValidSearchIndexStamp,
+import { areSameSearchFileObservation, releaseAntigravityObservationData, buildStableIndexedSession, isValidCacheEntry, isValidIndexedSearchMessage, isValidSearchIndexStamp,
   normalizeContext, observeSearchFile, mapSearchWithConcurrency, type IndexedFileChangeHint, type IndexedSearchMessage, type SearchIndexEnsureParams,
   type SearchIndexEntryStamp, type SearchFileObservationOk } from "./searchIndexService";
 
@@ -93,15 +94,24 @@ export class SqliteSearchIndexService {
         cancelled(params.token);
         if (observed.kind === "unchanged") { params.performanceProbe?.add("cacheHitCount"); continue; }
         if (observed.kind === "transient") {
-          if (session.source === "antigravity") { readable.delete(session.cacheKey); params.performanceProbe?.setOutcome("partial"); continue; }
+          if (session.source === "antigravity" || observed.claudeFork || isClaudeForkHistorySignature(stamp?.historySignature)) {
+            readable.delete(session.cacheKey);
+            params.performanceProbe?.setOutcome("partial");
+            continue;
+          }
           if (!stamp) throw new SqliteCacheError("invalidData");
           params.performanceProbe?.setOutcome("partial");
           continue;
         }
         if (observed.kind === "missing") {
-          const verified = await observeSearchFile(session, inventory, "postScan", params.performanceProbe);
+          const verified = await observeSearchFile(session, inventory, "postScan", params.performanceProbe, undefined, params.token);
           cancelled(params.token);
-          if (verified.kind === "transient" && session.source !== "antigravity" && !stamp) throw new SqliteCacheError("invalidData");
+          if (verified.kind === "transient" && (verified.claudeFork || isClaudeForkHistorySignature(stamp?.historySignature))) {
+            readable.delete(session.cacheKey);
+            params.performanceProbe?.setOutcome("partial");
+          } else if (verified.kind === "transient" && session.source !== "antigravity" && !stamp) {
+            throw new SqliteCacheError("invalidData");
+          }
           if (session.source === "antigravity") readable.delete(session.cacheKey);
           if (verified.kind === "missing") { working.delete(session.cacheKey); removed.add(session.cacheKey); }
           else if (verified.kind === "ok") readable.delete(session.cacheKey);
@@ -112,16 +122,21 @@ export class SqliteSearchIndexService {
         observed = releaseAntigravityObservationData(observed);
         let next: SqliteCacheEntry | undefined;
         for (let attempt = 0; attempt < 2; attempt++) {
-          const indexed = await buildIndexedSession(session.fsPath, { source: session.source,
+          const indexed = await buildStableIndexedSession(session.fsPath, { source: session.source,
             claudeSessionsRoot: session.source === "claude" ? session.storage.rootPath : undefined,
             indexToolContent: params.indexToolContent, sessionInventory: inventory, historyPlan: input.historyPlan,
             antigravityData: input.antigravityData,
             token: params.token, performanceProbe: params.performanceProbe });
           input = releaseAntigravityObservationData(input);
           cancelled(params.token);
+          if (!indexed) continue;
           let verified = await observeSearchFile(session, inventory, "postScan", params.performanceProbe, undefined, params.token);
           cancelled(params.token);
-          if (verified.kind === "transient") { if (session.source === "antigravity") break; throw new SqliteCacheError("invalidData"); }
+          if (verified.kind === "transient") {
+            if (session.source === "antigravity" || verified.claudeFork || isClaudeForkHistorySignature(input.historySignature) ||
+                isClaudeForkHistorySignature(stamp?.historySignature)) break;
+            throw new SqliteCacheError("invalidData");
+          }
           if (verified.kind === "ok" && areSameSearchFileObservation(input, verified)) {
             verified = releaseAntigravityObservationData(verified);
             const metadata: SearchIndexEntryStamp = { fsPath: session.fsPath, mtimeMs: input.mtimeMs, size: input.size,

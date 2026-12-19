@@ -8,7 +8,7 @@ import { isClaudeQueuedInputId } from "./chat/claudeQueuedInput";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { isSourceInventoryComplete } from "./sessions/sourceInventory";
-import { exportSessionMetadata, importSessionMetadata } from "./ui/sessionMetadataTransfer";
+import { exportSessionMetadata } from "./ui/sessionMetadataTransfer";
 import { AntigravityHandoffActions } from "./antigravity/antigravityHandoffActions";
 import * as vscode from "vscode";
 import { SqliteCacheStore } from "./storage/sqliteCacheStore";
@@ -39,8 +39,6 @@ import { TranscriptContentProvider } from "./transcript/transcriptProvider";
 import { CODEX_TRANSCRIPT_THREAD_COMMAND } from "./sessions/codexHistoryThreadLink";
 import { TranscriptDocumentLinkProvider } from "./transcript/transcriptDocumentLinkProvider";
 import { renderResumeContext } from "./transcript/resumeRenderer";
-import { promoteSessionCopyToToday } from "./services/promoteService";
-import { isReadOnlyNativeSession } from "./sessions/sessionMutationPolicy";
 import {
   archiveSessionToArchived,
   moveSessionFileNoOverwrite,
@@ -66,24 +64,12 @@ import {
   SearchHistoryStore,
   normalizeSearchHistoryProjectKey,
 } from "./services/searchHistoryStore";
-import {
-  exportMaskedTranscripts,
-  exportSessions,
-  importSessions,
-  type SessionMetadataImportMapping,
-} from "./services/importExportService";
+import { exportMaskedTranscripts, exportSessions } from "./services/importExportService";
 import { type SearchPreset, SearchPresetStore } from "./services/searchPresetStore";
 import { SessionAnnotationStore } from "./services/sessionAnnotationStore";
 import { HiddenSessionStore, type HiddenSessionEntry } from "./services/hiddenSessionStore";
 import { SessionMetadataMutationCoordinator } from "./services/sessionMetadataMutationCoordinator";
-import {
-  SessionMetadataRestoreRollbackError,
-  SessionMetadataRestoreStaleError,
-  createSessionMetadataBackup,
-  parseSessionMetadataBackup,
-  previewSessionMetadataRestore,
-  restoreSessionMetadata,
-} from "./services/sessionMetadataBackupService";
+import { createSessionMetadataBackup } from "./services/sessionMetadataBackupService";
 import {
   getMaxCustomTitleLength,
   isCustomTitleTooLong,
@@ -204,7 +190,6 @@ import { findSessionHistorySource } from "./sessions/codexRolloutRevisions";
 import { MementoTransactionError, updateMementoTransaction } from "./storage/mementoTransaction";
 import { CodexAgentRunsService } from "./agents/codexAgentRunsService";
 import { SessionIconResolver } from "./ui/sessionIconResolver";
-import { buildMetadataRestoreConfirmation } from "./ui/metadataRestoreConfirmation";
 import { CliResumeProbeScheduler } from "./cliResume/cliResumeAvailability";
 import { CliResumeCwdResolver } from "./cliResume/cliResumeCwd";
 import { CliResumeService, type CliResumeTargetResolution } from "./cliResume/cliResumeService";
@@ -222,42 +207,6 @@ import {
 const SEARCH_ROLE_ORDER: IndexedSearchRole[] = ["user", "assistant", "developer", "tool"];
 // Keep staged rollout internal until the feature behavior is validated with real session data.
 const SESSION_ANALYSIS_FEATURES_ENABLED = true;
-
-function buildImportPreviewIndex(
-  current: HistoryIndex,
-  projectedSessions: readonly SessionSummary[],
-): HistoryIndex {
-  // Replace planned destinations with summaries parsed from the import source without mutating the live index.
-  const byCacheKey = new Map(current.sessions.map((session) => [session.cacheKey, session]));
-  for (const session of projectedSessions) byCacheKey.set(session.cacheKey, session);
-  const sessions = Array.from(byCacheKey.values());
-  return {
-    ...current,
-    sessions,
-    byCacheKey,
-    byIdentityKey: new Map(sessions.map((session) => [session.identityKey, session])),
-    byYmd: new Map(),
-    byYm: new Map(),
-    byY: new Map(),
-  };
-}
-
-function haveSameImportMappingTargets(
-  left: readonly SessionMetadataImportMapping[],
-  right: readonly SessionMetadataImportMapping[],
-): boolean {
-  const normalize = (mapping: SessionMetadataImportMapping): string => [
-    mapping.source,
-    mapping.sessionId ?? "",
-    mapping.relativePathFromSourceRoot,
-    normalizeCacheKey(mapping.destinationPath),
-    mapping.operation,
-  ].join("\0");
-  const leftKeys = left.map(normalize).sort();
-  const rightKeys = right.map(normalize).sort();
-  return leftKeys.length === rightKeys.length && leftKeys.every((value, index) => value === rightKeys[index]);
-}
-
 
 interface CoordinatedCacheRebuildInventory {
   readonly searchSnapshot: HistorySearchIndexSnapshot;
@@ -5969,25 +5918,6 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     }),
   );
 
-  const refreshAfterMetadataRestore = async (): Promise<void> => {
-    let refreshFailed = false;
-    try {
-      await refreshHistoryIndex(false);
-    } catch (error) {
-      refreshFailed = true;
-      logger.debug(`metadata.restore historyRefreshFailed error=${sanitizeDebugError(error)}`);
-    }
-    try {
-      refreshViews({ clearSearch: true });
-      controlProvider.refresh();
-      chatPanels.refreshTitles();
-    } catch (error) {
-      refreshFailed = true;
-      logger.debug(`metadata.restore presentationRefreshFailed error=${sanitizeDebugError(error)}`);
-    }
-    if (refreshFailed) void vscode.window.showWarningMessage(t("metadataBackup.refreshFailed"));
-  };
-
   const metadataStores = {
     annotations: annotationStore,
     titles: titleOverrideStore,
@@ -5995,29 +5925,6 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     bookmarks: bookmarkStore,
     hidden: hiddenSessionStore,
   } as const;
-
-  const previewImportedMetadata = async (
-    backup: NonNullable<ReturnType<typeof parseSessionMetadataBackup>>,
-    index: HistoryIndex,
-    mappings: readonly SessionMetadataImportMapping[],
-    failureMessageKey: "metadataBackup.previewFailed" | "metadataBackup.importRestoreFailed",
-  ): Promise<Awaited<ReturnType<typeof previewSessionMetadataRestore>> | null> =>
-    Promise.resolve(vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: t("metadataBackup.analyzing"), cancellable: true },
-      (progress, token) => previewSessionMetadataRestore(
-        backup,
-        index,
-        { progress, token, stores: metadataStores, importMappings: mappings, mode: "replace" },
-      ),
-    )).catch((error: unknown) => {
-      if (error instanceof vscode.CancellationError) {
-        void vscode.window.showInformationMessage(t("metadataBackup.cancelled"));
-      } else {
-        logger.debug(`metadata.importPreview failed error=${sanitizeDebugError(error)}`);
-        void vscode.window.showErrorMessage(t(failureMessageKey));
-      }
-      return null;
-    });
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.exportSessions", async (element?: unknown) => {
@@ -6069,169 +5976,6 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       );
       if (mode.value === "raw" && result.metadataStatus === "failed") {
         void vscode.window.showWarningMessage(t("export.metadataFailed"));
-      }
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.importSessions", async () => {
-      const modePick = await vscode.window.showQuickPick(
-        [
-          {
-            label: t("import.duplicate.skip"),
-            mode: "skip" as const,
-          },
-          {
-            label: t("import.duplicate.overwrite"),
-            mode: "overwrite" as const,
-          },
-          { label: t("metadataBackup.importTitle"), mode: "metadata" as const },
-        ],
-        { title: t("import.duplicate.title") },
-      );
-      if (!modePick) return;
-      if (modePick.mode === "metadata") {
-        await importSessionMetadata(historyService, metadataStores, metadataMutationCoordinator, refreshAfterMetadataRestore); return;
-      }
-
-      const before = historyService.getIndex();
-      const latestConfig = getConfig();
-      let confirmedPreview: Awaited<ReturnType<typeof previewSessionMetadataRestore>> | null = null;
-      let confirmedMappings: readonly SessionMetadataImportMapping[] = [];
-      const result = await importSessions({
-        codexSessionsRoot: latestConfig.sessionsRoot,
-        codexArchivedSessionsRoot: latestConfig.codexArchivedSessionsRoot,
-        claudeSessionsRoot: latestConfig.claudeSessionsRoot,
-        existingSessions: before.sessions,
-        duplicateIdMode: modePick.mode,
-        confirm: async (preflight) => {
-          const importedMetadata = parseSessionMetadataBackup(preflight.metadata);
-          if (!importedMetadata) return "jsonl";
-          const previewIndex = buildImportPreviewIndex(before, preflight.projectedSessions);
-          const allPreview = await previewImportedMetadata(
-            importedMetadata,
-            previewIndex,
-            preflight.metadataMappings,
-            "metadataBackup.previewFailed",
-          );
-          if (!allPreview) return null;
-          const metadataOnlyPreview = preflight.metadataOnlyMappings.length > 0
-            ? await previewImportedMetadata(
-                importedMetadata,
-                before,
-                preflight.metadataOnlyMappings,
-                "metadataBackup.previewFailed",
-              )
-            : null;
-          if (preflight.metadataOnlyMappings.length > 0 && !metadataOnlyPreview) return null;
-
-          const allAction = t("metadataBackup.restoreAllAction");
-          const jsonlAction = t("metadataBackup.restoreJsonlAction");
-          const metadataAction = t("metadataBackup.restoreMetadataAction");
-          const actions = metadataOnlyPreview && metadataOnlyPreview.matched > 0
-            ? [allAction, jsonlAction, metadataAction]
-            : [allAction, jsonlAction];
-          const choice = await vscode.window.showWarningMessage(
-            buildMetadataRestoreConfirmation(preflight, allPreview, metadataOnlyPreview),
-            { modal: true },
-            ...actions,
-          );
-          if (choice === allAction) {
-            confirmedPreview = allPreview;
-            confirmedMappings = preflight.metadataMappings;
-            return "all";
-          }
-          if (choice === jsonlAction) return "jsonl";
-          if (choice === metadataAction && metadataOnlyPreview) {
-            confirmedPreview = metadataOnlyPreview;
-            confirmedMappings = preflight.metadataOnlyMappings;
-            return "metadata";
-          }
-          return null;
-        },
-      });
-      if (!result) return;
-
-      if (result.selection !== "metadata") {
-        await refreshHistoryIndex(false);
-        refreshViews({ clearSearch: true, reloadProjectAssociations: true });
-        controlProvider.refresh();
-      }
-      const importedMetadata = parseSessionMetadataBackup(result.metadata);
-      if (result.metadataStatus === "invalid" || (result.metadataStatus === "available" && !importedMetadata)) {
-        void vscode.window.showErrorMessage(t("metadataBackup.importRestoreFailed"));
-      }
-      if (importedMetadata && result.metadataMappings.length > 0) {
-        const mappingsUnchanged = haveSameImportMappingTargets(confirmedMappings, result.metadataMappings);
-        const preview = mappingsUnchanged && confirmedPreview
-          ? confirmedPreview
-          : await previewImportedMetadata(
-              importedMetadata,
-              historyService.getIndex(),
-              result.metadataMappings,
-              "metadataBackup.importRestoreFailed",
-            );
-        if (preview && preview.matched === 0) {
-          void vscode.window.showInformationMessage(t("metadataBackup.noMatches", preview.unmatched, preview.ambiguous));
-        } else if (preview) {
-          try {
-            const metadataResult = await vscode.window.withProgress(
-              { location: vscode.ProgressLocation.Notification, title: t("metadataBackup.analyzing"), cancellable: true },
-              (progress, token) => restoreSessionMetadata(
-                importedMetadata,
-                historyService.getIndex(),
-                {
-                  annotations: annotationStore,
-                  titles: titleOverrideStore,
-                  pins: pinStore,
-                  bookmarks: bookmarkStore,
-                  hidden: hiddenSessionStore,
-                },
-                {
-                  progress,
-                  token,
-                  coordinator: metadataMutationCoordinator,
-                  expectedPreview: preview,
-                  importMappings: result.metadataMappings,
-                  mode: "replace",
-                },
-              ),
-            );
-            await refreshAfterMetadataRestore();
-            void vscode.window.showInformationMessage(
-              t("metadataBackup.restored", metadataResult.changedSessions, metadataResult.restoredBookmarks,
-                metadataResult.unmatched, metadataResult.ambiguous),
-            );
-          } catch (error) {
-            if (error instanceof vscode.CancellationError) {
-              void vscode.window.showInformationMessage(t("metadataBackup.cancelled"));
-            } else if (error instanceof SessionMetadataRestoreStaleError) {
-              void vscode.window.showWarningMessage(t("metadataBackup.previewStale"));
-            } else if (error instanceof SessionMetadataRestoreRollbackError) {
-              logger.debug(`metadata.importRestore rollbackFailed error=${sanitizeDebugError(error)}`);
-              refreshViews({ clearSearch: true });
-              controlProvider.refresh();
-              chatPanels.refreshTitles();
-              void vscode.window.showErrorMessage(t("metadataBackup.rollbackFailed"));
-            } else {
-              logger.debug(`metadata.importRestore failed error=${sanitizeDebugError(error)}`);
-              refreshViews({ clearSearch: true });
-              controlProvider.refresh();
-              chatPanels.refreshTitles();
-              void vscode.window.showErrorMessage(
-                t(result.selection === "metadata" ? "metadataBackup.restoreFailed" : "metadataBackup.importRestoreFailed"),
-              );
-            }
-          }
-        }
-      }
-
-      if (result.imported > 0 || result.overwritten > 0) offerHistoryReloadHint();
-
-      if (result.selection !== "metadata") {
-        void vscode.window.showInformationMessage(
-          t("import.done", result.imported, result.overwritten, result.unchanged, result.failed, result.skipped),
-        );
       }
     }),
   );
@@ -7951,96 +7695,6 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.promoteSession", async (element?: unknown) => {
-      // When multiple items are selected, bulk "promote" (copy) the selected sessions to today.
-      const targets = resolveTargets(element);
-      const byKey = new Map<string, SessionSummary>();
-      for (const t of targets) {
-        if (!isSessionNode(t)) continue;
-        const s = t.session;
-        const key = normalizeCacheKey(s.fsPath);
-        if (!byKey.has(key)) byKey.set(key, s);
-      }
-      const selectedSessions = Array.from(byKey.values());
-      if (selectedSessions.some(isReadOnlyNativeSession)) { void vscode.window.showErrorMessage(t("app.antigravityReadOnlyOperation")); return; }
-      const sessions = selectedSessions.filter((s) => s.storage.archiveState !== "archived");
-      if (sessions.length === 0) {
-        if (selectedSessions.length > 0) void vscode.window.showInformationMessage(t("app.promoteArchivedUnsupported"));
-        return;
-      }
-
-      if (sessions.length === 1) {
-        const choice = await vscode.window.showWarningMessage(t("app.promoteConfirm"), { modal: true }, { id: "confirm", title: t("common.ok") });
-        if (choice?.id !== "confirm") return;
-
-        const promoted = await promoteSessionCopyToToday(sessions[0]!, historyService, getConfig());
-        await vscode.window.showInformationMessage(t("app.promoteDone"));
-        pushUndoAction(t("undo.label.promote"), async () => {
-          try {
-            await vscode.workspace.fs.delete(vscode.Uri.file(promoted.fsPath), { recursive: false, useTrash: false });
-          } catch {
-            // Skip if already removed.
-          }
-        });
-        offerUndo(t("app.promoteDone"));
-
-        // Refresh views and open the newly created session.
-        await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Window, title: t("app.loadingHistory") },
-          async () => refreshHistoryIndex(false),
-        );
-        refreshViews({ clearSearch: true, reloadProjectAssociations: true });
-        await transcriptProvider.openSessionTranscript(promoted, { preview: false });
-        offerHistoryReloadHint();
-        return;
-      }
-
-      const choice = await vscode.window.showWarningMessage(
-        t("app.promoteConfirmMulti", sessions.length),
-        { modal: true },
-        { id: "confirm", title: t("common.ok") },
-      );
-      if (choice?.id !== "confirm") return;
-
-      const latestConfig = getConfig();
-      let succeeded = 0;
-      let failed = 0;
-      const promotedPaths: string[] = [];
-      for (const s of sessions) {
-        try {
-          const promoted = await promoteSessionCopyToToday(s, historyService, latestConfig);
-          promotedPaths.push(promoted.fsPath);
-          succeeded += 1;
-        } catch {
-          // Continue even if one item fails.
-          failed += 1;
-        }
-      }
-      void vscode.window.showInformationMessage(t("app.promoteDoneMulti", succeeded, failed));
-      if (promotedPaths.length > 0) {
-        pushUndoAction(t("undo.label.promoteMulti", promotedPaths.length), async () => {
-          for (const fsPath of promotedPaths) {
-            try {
-              await vscode.workspace.fs.delete(vscode.Uri.file(fsPath), { recursive: false, useTrash: false });
-            } catch {
-              // Ignore files already missing.
-            }
-          }
-        });
-        offerUndo(t("undo.offer.promoteMulti", promotedPaths.length));
-      }
-
-      // Refresh views in bulk (viewer restores position after multiple copies).
-      await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Window, title: t("app.loadingHistory") },
-        async () => refreshHistoryIndex(false),
-      );
-      refreshViews({ clearSearch: true, reloadProjectAssociations: true });
-      if (succeeded > 0) offerHistoryReloadHint();
-    }),
-  );
-
-  context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.pinSession", async (element?: unknown) => {
       // When multiple items are selected, pin the whole selection in one operation.
       const hasDirectFsPath =
@@ -8257,14 +7911,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           ? resolveRawActiveSelection()
           : resolveSelectionForElement(element) ?? [];
       if (viewSelection.some(node => historyProvider.isStartupElement(node))) return;
-      const selection =
-        element === undefined
-          ? viewSelection.length >= 1
-            ? viewSelection
-            : undefined
-          : viewSelection.length > 1
-            ? viewSelection
-            : undefined;
+      const selection = element === undefined || viewSelection.length > 1 ? viewSelection : undefined;
       const result = await deleteSessionsWithConfirmation({
         element,
         selection,
@@ -8273,8 +7920,8 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         pinStore,
         globalStorageUri: context.globalStorageUri,
         refreshHistoryIndex: async () => {
-          await historyService.refresh({ forceRebuildCache: false });
-          return historyService.getIndex();
+          const refresh = await historyService.refresh({ forceRebuildCache: false });
+          return refresh.coreInventoryComplete ? historyService.getIndex() : undefined;
         },
       });
       if (!result) return;

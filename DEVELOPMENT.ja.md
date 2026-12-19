@@ -48,7 +48,7 @@
 - Antigravity 1.14.0 の構造化応答では、従来の応答本文フィールドがない場合に `steps` の確認済みモデル出力テキストを読み取る。未対応・不正な本文片の部分読取通知は、確認済みの利用量の表示に影響させない
 - Antigravity のサブエージェント起動は、連続して同一ターン・同一実行に属する記録をまとめる。確認済みの名前を Session Viewer、検索、Markdown に表示する。同じ行の利用量と既存のしおりの照合を維持する
 - native identityはroot namespaceとUUIDで分離する。しおりのportable fingerprintはroot・表示時刻・言語へ依存せず、native targetと内容・partial状態を照合する
-- 一覧、プロジェクト関連付け、ピン、非表示、タグ/ノート、custom title、しおり、ターン、Insights、検索、Markdownに対応する。元履歴のDelete/Promote/Archive/Moveとnative import/exportは拒否し、複数選択にnativeが含まれる場合は全体を開始前に拒否する
+- 一覧、プロジェクト関連付け、ピン、非表示、タグ/ノート、custom title、しおり、ターン、Insights、検索、Markdownに対応する。元のデータベースは読み取り専用で扱う。削除や元データのエクスポートの選択に Antigravity が含まれる場合は、処理開始前に選択全体を拒否する
 - File AIはnativeの表示統計または復元可能な編集要求を未確認として表示する。実際の適用済み完全diff、利用枠の残り％、不明なmodel/effort/usageを推測しない。未確認変更を確定変更合計へ加算しない
 - Codex/Claudeのcore一覧の成功とnative sourceの成功を分離する。各sourceに現在設定、許可root、generationとdisabled/cached/complete/partial/unavailableを持たせる。native失敗だけでcore更新を止めず、同じ設定の直前のnative一覧を保持する
 - source無効化・root変更で旧rootを現在の本文として読み直さない。未完のscanだけを根拠にピン・保存参照を消さない。nativeタブは未検証の通知と保存位置を保持し、現在のindexed identityと許可rootを再確認して再読込する
@@ -73,7 +73,7 @@
 - Antigravity先は公開`antigravity.startNewConversation`へ現在workspaceのURIを任意引数で渡し、新規会話の要求後にpromptをコピーする。利用者が会話を確認して貼り付け・送信する。公式拡張exports、CSRF/port、独自RPC、addContext、triggerSendは使わない
 - Antigravity→Codexはpromptコピー、Antigravity→Claudeは公式editor.openによる未送信draftとする。対象拡張がない場合や既知の連携失敗では生成物を保持して手動コピーを提供する。Remote Hostでは自動UI連携を行わない
 - Handoffの生成・target更新・clear・期限切れ削除はglobalStorageごとに直列化する。本文とmetadataの公開失敗は両方をrollbackする。設定、Trust、source identity、clear、disposeによって旧operationを失効させ、遅延完了後の追加dispatchを防ぐ
-- metadata-only JSONの出力とmerge復元を既存Export/Import選択肢に加える。nativeを含むbackupはversion 2、既存2sourceだけならversion 1。両方を読み、nativeのroot・UUID・identityを検証し、現在の完全なsource inventoryに一意一致する場合だけ復元する。元DBは変更しない
+- エクスポートでメタデータ単体の JSON を出力できる。Antigravity を含む場合はバージョン 2、Codex と Claude Code だけの場合はバージョン 1 で出力する
 
 ### 3.0 Codex paginated履歴（`history_base`）
 
@@ -85,15 +85,14 @@
 - 論理履歴はSession Viewer、patch詳細、一覧preview、検索、History Insights、File AI Change History、Markdown transcript、Quick Prompt、handoff、Codex Branch Navigation、sanitized exportで共有する
 - 実行中表示、auto-refresh、開始日時、最終activityは現在rolloutの物理ファイルだけを観測し、参照元のtimestampや追記を現在セッションのactivityへ混入させない
 - 検索・分析・Codex Branch Navigationのcache freshnessは、leaf statに加えて解決済みsegmentのpath、mtime、size、境界から作る履歴fingerprintを考慮する。一覧previewはinventory確定後にpaginated sessionだけ第2段階で再生成する
-- raw JSONL exportでは選択した子に必要な解決済み参照元を重複なく同梱する。raw importのしおり検証では移送元パスへ揃えたinventoryで論理履歴を再構成する。選択対象外のpaginated sessionから参照されている親だけの削除は拒否し、親子同時選択は子から親の順に処理する。子の削除失敗時は親を残す。Undoは親から子の順に復元し、親を復元できない場合は参照する子を復元しない。選択対象内の参照cycleは削除しない
-- `Promote to Today (Copy)`では完全に解決できた論理履歴を自己完結JSONLとして複製し、参照元のprefixを欠落させない
+- 元データのエクスポートでは、選択した子に必要な解決済み参照元を重複なく同梱する。3.2.0 では、Codex の直接削除、履歴インポート、「今日へコピー」を廃止する。
 - 詳細な検証条件と非目標は`.private-docs/codex-history-base-design.ja.md`を正本とする
 
 ### 3.0.1 同じJSONL内のCodexプロンプト編集
 
 - `legacy`形式のプロンプト編集で追記される`thread_rolled_back.num_turns`を解釈し、取り消されたターンを有効履歴から除外する。元JSONLは保持する。通常Forkは別会話のままとし、存在しない編集前JSONLを作らない
 - 明示的な`task_started`をターン境界とし、その中の追加入力を別ターンに数えない。旧形式はユーザー境界を使い、文脈注入とevent/responseの重複を区別する。`num_turns`はu32として検証し、0は内容を変更せず、不正な値を削除の根拠にしない
-- セッションビュー、Markdown、Quick Prompt、Handoff、プレビュー、検索、履歴インサイト、AI編集履歴、遅延diff詳細は共通readerの有効履歴を使う。raw reader・raw export・履歴複製では記録された取り消しイベントを保持する
+- セッションビュー、Markdown、Quick Prompt、Handoff、プレビュー、検索、履歴インサイト、AI編集履歴、遅延diff詳細は共通readerの有効履歴を使う。raw reader と元データのエクスポートでは記録された取り消しイベントを保持する
 - 除外範囲は出力前に確定し、元の論理/物理行番号と参照先のbyte境界を維持する。summaryの既存全走査でも範囲を作り、size/mtimeを再検証してメモリcacheへ登録する。cacheは128件、1件2,048範囲を上限とし、本文を保持しない。cache missは事前走査を1回追加する。明示ターン中の本文は境界確認用に再解析せず、制御イベントやエスケープされたJSON名を含む行は通常のJSON検証を通す
 - 最後の有効な取り消し行番号を`codexRollbackRevision`としてsummaryとanalysis entryに保持する。同じファイルの編集でも開いているInsights/AI編集履歴を世代更新し、古い結果、遅い要求、取り消し前の保存済み集計を再公開しない。通常の追記だけではこの自動再読込を起こさない
 - 検証済みの通常Fork関係で片方に取り消しが確認され、共通先頭がなくなった場合も、双方の最初の表示メッセージへ移動できる。通常Forkの親ID、cwd、agent除外、cycle検証は維持する。Fork navigation algorithmは6
@@ -113,11 +112,11 @@
 
 - `codexHistoryViewer.codex.compressedSessions.enabled`（application scope、既定OFF）を有効にすると、通常・アーカイブの `rollout-*.jsonl.zst` を対象に含める。設定画面では「Codex アーカイブフォルダー」の直後に配置し、既存のCodex・実験的・リソース負荷バッジを表示する
 - 一覧・チャット・本文検索・履歴インサイト・AIファイル変更履歴は同じ展開済みJSONLのreaderを使う。一覧とチャットに圧縮状態を表示する。Historyの絞り込みには「圧縮・非圧縮の両方」「圧縮のみ」「非圧縮のみ」を追加し、検索・Insights・保存した検索条件へ引き継ぐ
-- Zstandard 1.6.0 を WASM にコンパイルし、`dist/vendor/zstd.cjs` に埋め込む。CVE-2026-124851 の公式修正を通常の履歴読取とインポートの双方に適用する。Windows・macOS・Linux で同じ WASM を使い、実行時の外部プログラムやダウンロードは不要。
+- Zstandard 1.6.0 を WASM にコンパイルし、`dist/vendor/zstd.cjs` に埋め込む。CVE-2026-124851 の公式修正を履歴の読み取りに適用する。Windows・macOS・Linux で同じ WASM を使うため、実行時の外部プログラムやダウンロードは不要。
 - WASM の再生成には公式リリースのソースと WASI SDK 34.0 の Linux x86_64 アーカイブを使う。ファイルとハッシュは `scripts/vendor/zstd/provenance.json` に記録する。Linux または WSL の Bash で `bash scripts/vendor/zstd/rebuild.sh ZSTD_TARBALL WASI_SDK_LINUX_X64_TARBALL OUTPUT.wasm` を実行する。通常の `npm run compile` は Git 管理の WASM のハッシュ、インポート、エクスポート、実行時版数を検証して組み込む。
-- 閲覧時は展開済みファイルや全文キャッシュを作らない。展開上限は1 GiB、デコーダーの window は128 MiB、WASM の線形メモリーは256 MiBを上限とする。圧縮入力を512バイトずつ処理し、定期的にイベントループへ制御を戻す。共有デコーダーは読取・変換の完了または中断まで直列化する。WASM と JavaScript の展開処理を保存契約の fingerprint に含め、必要な派生キャッシュは既存の機構で再作成する。
+- 閲覧時は展開済みファイルや全文キャッシュを作らない。展開上限は1 GiB、デコーダーの window は128 MiB、WASM の線形メモリーは256 MiBを上限とする。圧縮入力を512バイトずつ処理し、定期的にイベントループへ制御を戻す。共有デコーダーは読み取りの完了または中断まで直列化する。WASM と JavaScript の展開処理を保存契約の fingerprint に含め、必要な派生キャッシュは既存の機構で再作成する。
 - 同一rollout basenameの `.jsonl` と `.jsonl.zst` は同じmetadata identityを用い、併存時は `.jsonl` を優先する。物理パス・size・mtimeの変化で内容cacheを更新する。異なるrollout revisionは統合しない。`history_base` のbyte境界は圧縮後のファイルサイズではなく展開後のJSONL上で検証する
-- raw export/importは圧縮形式を保つ。上書きimportで既存の保存形式と入力形式が異なる場合だけ、保存先形式へ変換する。排他的な一時ファイルへ書き、読取完了と入出力stamp不変を確認後renameする。失敗時に既存ファイルを置き換えず、一時ファイルを除去する
+- 元データのエクスポートはファイルの圧縮形式を保つ。
 - 設定OFFでは圧縮履歴を新しく探索・watch・解析しない。圧縮されたタブの復元・再読込を求められた場合は設定が無効であることを通知して閉じる。既存のpin・注釈・元ファイルは消さない
 - 閲覧のために本家 `thread/resume` を実行しない。同APIは圧縮ファイルを展開・置換する副作用がある。手動圧縮・恒久解凍の新規コマンドは提供しない
 - 復元本文の構築は初回authoritative History inventoryの準備完了を待つ。待機後にrequest/panel/stateを再検証し、auto refreshがOFFでも参照元のある長い履歴を復元する。参照元が欠落・不正の場合は前半が読めない旨を表示する
@@ -145,6 +144,7 @@
 
 ### 3.0.6 本家履歴形式への追従
 
+- 合成履歴で見つけた現象を修正する前に、読み取り専用で実履歴の形式と出現条件を確認し、必要に応じて本家の出力仕様や実装と照合する。検証記録には条件と集計結果を記し、実履歴の本文・パス・識別子を含めない。
 - JSONLの物理行は `sessionFileReader.readJsonlLines` でLF／CRLFだけを区切りとして読む。本文中のU+2028／U+2029、日本語、分割されたUTF-8文字を保持し、末尾改行なし・圧縮・分割履歴でも共通の扱いにする。早期終了とキャンセルでは入力を閉じ、各consumerの既存のキャンセル種別を維持する。
 - Claude Codeのmaterialized userレコードで `isCompactSummary === true` のものは、通常の依頼ではなくcontextとして扱う。通常表示・検索・プレビュー・人間入力の集計／分岐・新規ターンから除外し、詳細表示とMarkdownには残す。簡易プロンプトはcontextを含める場合だけ出力し、Handoffでも現在の依頼として採用しない。分類だけではメッセージ番号やしおりキーを変更しない。
 - Session Viewer の詳細表示では、圧縮要約を「コンテキスト圧縮の要約」（英語は **Context compaction summary**）として表示する。前後のユーザープロンプトへの移動と固定表示では要約を候補から外す。要約カードから前後のプロンプトへ移動でき、番号指定やしおりから要約を開ける。
@@ -175,7 +175,6 @@
   - `Configure Default Search Roles`
   - `Refresh All`
   - `Undo Last Action`
-  - `Import Sessions`
   - `Rebuild Cache`
   - `Cleanup Missing Pins`
   - `Bulk Rename Tag`
@@ -213,7 +212,7 @@
   - 表示対象は `通常のみ` / `通常＋アーカイブ` / `アーカイブのみ` / `非表示のみ` / `すべて` の5種類とする。Codex archive が利用できない場合も保存済みの選択は維持し、実効 UI は `通常のみ` / `非表示のみ` / `すべて` に縮退する
   - `絞り込み解除`は日付 / 明示的なプロジェクト選択 / ソース / 表示対象 / タグ / 圧縮状態 / メタデータのみの Codex セッションの条件を解除し、プロジェクト表示と対象範囲は表示状態として維持する。対象範囲が`現在のプロジェクトグループ`なら、その裏付けとなる1groupの`ProjectSelection`も維持する
   - コマンドパレットはHistory / Pinnedそれぞれの`絞り込み...`、`並び順を変更...`、`表示方法を変更...`へ集約する。個別の並び順、表示単位、プロジェクト表示・範囲、ソース、表示対象、タグ切替はパレットから隠すが、コマンドID・キーバインド・メニュー操作は維持する。絞り込み解除と設定・検索・再読み込みなどの主要操作は残す。新しいQuickPickは`src/ui/viewOptionsPicker.ts`で固定順・現在値を表示し、一項目だけの変更を既存の適用処理へ渡す。キャンセル時は無変更、workspaceの有無は適用時に再検査する
-  - 複数選択で開く / エクスポート / Promote / Delete / 非表示 / 再表示が可能。Codex / Claude Code の混在選択を許可し、Ctrl / Cmd での追加・解除と Shift での連続範囲選択はソース種別で分断しない
+  - 複数選択で開く / エクスポート / 非表示 / 再表示が可能。Ctrl / Cmd での追加・解除と Shift での連続範囲選択はソース種別で分断しない。削除は Claude Code のみの選択で実行できる。
   - 非表示は拡張機能内のメタデータであり、通常履歴と Codex アーカイブの双方に適用する。元の JSONL は変更しない
   - Codex アーカイブ済みセッションは、表示対象が `通常＋アーカイブ` / `アーカイブのみ` / `すべて` のときに表示し、アイコン / 説明 / tooltip で通常履歴と区別する
   - 初回履歴ロード中は読み込み中ノードを表示する。SQLite方式では使える一覧が届いた時点から先行表示する。Antigravityのキャッシュ一覧は保存先の実体を確認してから公開する。Readerが保存先の範囲の変更を確認した時点で、範囲外の行を除き、旧範囲を走査済みとする判定を失効させる。監視設定、走査、再作成の各経路で同じ実体パスを照合する
@@ -305,12 +304,11 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - `Move to Archive`: active Codex セッションを Codex archived sessions へ移動する
 - `Move to Codex History`: archived Codex セッションを通常の Codex history へ戻す
 - `Pin / Unpin`: ピン留めの追加 / 解除
-- `Promote to Today (Copy)`: セッションを「今日」の履歴として複製する
-- `Delete`: 削除確認後に削除する。同じCodex会話の検証済み編集履歴が複数あれば「この履歴だけ」（複数選択時は「選択した履歴だけ」）と「編集前後すべて」を提示する。前者は選択したJSONLだけ、後者は同じ会話の編集履歴を含める。前者では残った旧版が一覧に戻ることを確認文で伝える。選択していない通常Forkは追加しない。選んだ範囲について参照保護を適用し、確認後にHistoryを再取得する。対象の追加・変更・新しい参照依存があれば削除せず再操作を案内する。「この履歴だけ」では後から作られた無参照の別JSONLを追加しない。削除件数は選択範囲を完全に削除できた会話数、Undo件数は実際に一部でも削除した会話数とする。部分失敗を通知し、削除した全パスをタブ閉鎖・metadata整理・Undoへ渡す
+- `Delete` は Claude Code 用。履歴とピン留めでは Agent Runs の親・子セッションにも表示する。年月日のグループは Claude Code だけを含む場合に表示する。確認後に履歴を再取得し、選択対象や有効な保存先の変更を検出したら処理を中止する。Codex と混在する選択は全体を拒否する。
 - `Undo Last Action`: delete / pin / annotation / tag 操作などを 1 手戻す
 - `Edit Session Annotation`: タグ / ノート編集
 - `Export Sessions`: 生 JSONL または Markdown transcript を出力。生 JSONL のフォルダ出力には対象セッションの `session-metadata.json` を併記する
-- `Import Sessions`: フォルダ単位で `.jsonl` とCodexの `.jsonl.zst` を再帰取り込みし、manifest V2が宣言する `session-metadata.json` があれば検証後に復元確認を出す。manifest V1も従来どおり受理する
+- 3.2.0 の廃止対象は、履歴と履歴メタデータのインポート。設定専用のバックアップはメンテナンス画面で引き続き使える。
 
 ### 3.2.1 CLI 再開
 
@@ -369,8 +367,8 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - archived Codex session のセッションビューでは `Resume in Codex` の位置に `Move to Codex History` を表示する
 - active Codex session のセッションビュー / 履歴 Webview には `Move to Archive` ボタンを置かない
 - 右クリックメニューでは、active Codex session は `Move to Archive` だけ、archived Codex session は `Move to Codex History` だけを表示する
-- 移動系 action はカスタムタイトル系 action の下に区切って配置し、Delete はさらに下に区切って配置する
-- archived Codex session では `Resume in Codex` と `Promote to Today (Copy)` を表示しない
+- 移動系 action はカスタムタイトル系 action の下に区切って配置する
+- archived Codex session では `Resume in Codex` を表示しない。
 - `Move to Archive` は公式 Codex provider の `thread/archive` を使い、filesystem fallback は行わない
 - `Move to Codex History` は公式 Codex provider の `thread/unarchive` を優先し、使えない場合は filesystem provider で `<sessionsRoot>/<YYYY>/<MM>/<DD>/` へ Move する
 - filesystem provider fallback の Move は、同名衝突時に suffix を付け、copy+verify+delete fallback と Undo で安全性を確保する
@@ -462,6 +460,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - Universalパッケージを維持し、native addonやSQLite実行ファイルを追加しない。既定では従来のJSON/JSONLを使う。「一般 > キャッシュ」の `codexHistoryViewer.cache.sqlite.enabled` を有効にし、Reload Windowまたは再起動したHostだけがSQLiteを準備する。実行環境・保存先・SQLiteの安全修正や必要機能の検査に通らなければ従来方式へ戻る。Antigravityの履歴Readerはこの設定と独立する
   - SQLite の専用パスに形式の合わないファイルが見つかった場合は、同じ専用フォルダーの `recovered/history-index.sqlite` でキャッシュを再作成する。復旧先は再起動後も共有し、既存の別形式ファイルとジャーナルはそのまま保持する。並行起動時の一時的な SQLite busy は上限付きで再試行し、復旧先自体を利用できない場合は従来形式を使う。
   - DBはWorkerだけが操作する。staging中のentryを公開せず、保存世代のCASとtransactionでpointerを更新する。検索consumerごとのreadonly接続はTEMP準備後にquery_onlyを有効にし、検索・File AI候補収集の終了時に解放する
+  - 読み取り接続の開始が成功した場合は、Host が解放責任を引き取ってからキャンセルを確認する。接続の解放は元リクエストのキャンセルから独立させる。解放を確認できない場合は、Worker の停止を待ってから当該 Host をファイル方式に切り替える。
   - 最終公開ではwrite lock取得後にキャンセル/世代guardを確認し、同transactionでCOMMITする。待機中のキャンセルでは旧世代を保ち、成功したCOMMITを後着キャンセルで取り消さない。準備中transactionはWorker自身の短いleaseで失効し、解放を確認できない接続は再利用しない
   - 検索のplain/exactはFTSで必要な3 code pointの候補を選び、従来matcherで本文全体を再判定する。regexも、安全な線形構文から必須literalが得られる場合だけ同じ候補を使う。ignore-caseは非UnicodeモードのASCII runに限定してfolded候補を使い、Unicode ignore-case、alternation、group、class、未知escape等は全候補を走査する。最終判定は既存RegExpを維持する。短いquery、NUL/lone surrogate、巨大本文は候補を省略しない。hit順序・上限・snippet・採番・特殊IDを維持する
   - FTSには2 code pointを重ねた小片を登録し、同じ片の反復だけを除く。必要gramの存在を維持し、結合由来の余分な候補は本文matcherで除く
@@ -470,7 +469,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - 両方式のキャッシュは現在の保存先に残す。切替で移行・削除・二重書込みは行わず、選択した方式の有効なキャッシュを再利用する。必要なfamilyは元履歴から構築する。ユーザーmetadataとHandoffの保存方式は従来どおりとする
   - producer/codec/validatorの依存graphから自動生成する `storageContractFingerprint` を両方式のcontextへ含める。構造・意味が合わない生成cacheは再構築し、開発中の構造変更ごとに内部番号を上げない。計算版の過去更新記録とは区別する
   - 公開中・利用中のcontextとstagingを保護し、失効した作業・未参照本文・FTSを小さなbatchで回収する。WALは物理file長ではなく未checkpoint量で制御する。DB/WAL/SHMを開いたまま削除・置換しない
-  - cache writerはNORMAL同期を維持し、自動checkpointを64MiB相当にまとめる。対応SQLiteでは通常のWAL観測にNOOPを使い、書込みを進めるPASSIVEと分離する。書き込み前と保守時の観測は、未checkpoint量の128/64MiB判定から排出終了まで同じ待機処理を共有する。対応済み旧backportではPASSIVEの観測を使う。元履歴DBの接続設定は変更しない
+  - cache writerはNORMAL同期を維持し、自動checkpointを64MiB相当にまとめる。対応SQLiteでは通常のWAL観測にNOOPを使い、書込みを進めるPASSIVEと分離する。書き込み前と保守時の観測は、一時的な測定競合から未checkpoint量の128/64MiB判定と排出終了まで、同じ上限付きの待機処理を共有する。失敗後の次の書き込み準備では再測定する。検索の切り替えでは古い検索だけが待機から抜ける。対応済み旧backportではPASSIVEの観測を使う。元履歴DBの接続設定は変更しない
   - stageは最大4MiB/256件の同期ACK付きbatchで送り、WAL観測は4batchごと（入力約16MiB）に行う。metadataは別にUTF-8 1MiBをHost/Workerで検証し、読取projectionより大きい値を公開しない。GCは複数の孤立本文をdocument/chunk/contentそれぞれ合計256件以内で回収する
   - 設定画面のMaintenanceに、使用方式と固定fallback理由を読取専用で表示する。容量集計にはDB/WAL/SHMも含め、`Empty Trash`はこの専用directoryを削除しない
 - 履歴キャッシュ:
@@ -633,6 +632,11 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 
 ### 3.6 セッションタイムライン / 添付 / 画像
 
+- Session Viewer は、現行セッションで回答待ちを確認した質問カードに色と「回答待ち」を表示する。質問の内容は既存の履歴や新しい仮カードのプレーンテキストとして描画する。通常の履歴、検索、ブックマークには臨時の表示状態を保存しない。
+- Codex の中断では、構造化された終了イベントと、履歴本文が中断として認識するユーザー入力形式のマーカーで回答待ちを解除する。
+- Codex のイベント種別が文字列でない行は質問判定で読み飛ばし、後続の本文を表示する。「末尾へ」と最新カードで開く設定では、仮質問カードが最後に表示されていれば、そのカードまで移動する。
+- Claude Code と Antigravity の追従表示では、質問と実行中の行が表示領域に収まる場合に実行中の行までスクロールする。収まらない場合は質問の先頭を表示する。
+
 - セッションタイムラインでは Codex / Claude Code のメッセージ内に含まれる添付 / ファイル参照を `attachments` に統合して扱う
 - `ChatMessageItem.images` は Chat model の出力としては使わず、画像も `attachments` の `type: "image"` として扱う
 - セッションタイムラインでは Codex / Claude Code のメッセージ内に含まれる対応画像をサムネイル表示する
@@ -655,7 +659,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - unknown document は generic document card として表示する
 - 標準配置 `<configRoot>/projects/<project>/<session>.jsonl` の Claude Code user message は、同じ config root の `history.jsonl` にある `sessionId` / project / timestamp / 展開本文が一意に一致する場合だけ、`[Pasted text #N ...]` と `[...Truncated text #N ...]` を text document card へ変換する
 - Claude Code の paste-cache は `contentHash` が SHA-256 先頭16桁形式、`paste-cache/<hash>.txt` が非 symlink の通常file、size上限内、実content hash一致の場合だけ読む。cacheが失効していてもprimary JSONLの前後境界から本文を一意に復元できる場合は利用し、曖昧なら展開済みprimary textを残す
-- Claude Code の `[Image #N]` はprompt-historyまたはboundedな`imagePasteIds`の根拠がある場合だけ対応image cardへ変換する。通常本文の同名literal、未確認のAudio placeholder、補助fileを持たないexport/import sessionは推測でカード化しない
+- Claude Code の `[Image #N]` はprompt-historyまたはboundedな`imagePasteIds`の根拠がある場合だけ対応image cardへ変換する。通常本文の同名literal、未確認のAudio placeholder、補助ファイルがない履歴では推測でカード化しない
 - Claude prompt-historyのsession ID / project / timestamp不一致でstrict card化候補から外れた場合は、recordまたはprimary filenameのsession IDに加えてprojectか5分window内timestampが一致し、inlineまたはhash検証済みの全paste内容からprimary本文と完全一致する未使用候補が1件だけある場合に限り、card化しない`preserveSessionText`状態にする。この状態は全consumerのcontrol判定とinline attachment抽出を止めてprimary本文を保持する。候補なし、9件以上、複数一致、cache欠損時は通常抽出を維持する
 - Claude pasted/truncated resolver は Chat、履歴preview、Search、Markdown transcript、Resume、Handoff、Session Analysisのraw graph照合で共有し、File AI Change Historyでも外側control判定に同じclean displayを使う。Searchだけは既存text-document上限までpayloadを索引し、その他の派生出力はattachment summaryまたはclean message textを使う
 - Claude Code の `<ide_opened_file>` / `<ide_selection>` は本文から除去し、file reference / selection reference card として表示する
@@ -866,7 +870,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - Codex の grouped diff / ファイル履歴 diff は、可能な限り `turn:<turn_id>` を使った `patchGroup` 単位のキーで同期する
   - `turn_id` がない Codex patch は `call_id`、`payload.timestamp`、JSONL record の `timestamp`、JSONL 行番号へ順にフォールバックする
   - Claude Code tool use 由来の patch は `tool_use.id` を優先し、欠如時は JSONL 行番号と同一行内の tool call index へフォールバックする
-  - 旧しおりキーは、対応する互換処理で対象が同一と確認できた場合に再利用する。Claude Code の通知を含む履歴のバックアップ復元では、独立した差分カードとターン別に集約した差分カードを照合し、対象が一意に決まるしおりを復元する。
+  - 旧しおりキーは、対応する互換処理で対象が同一と確認できた場合に再利用する。
   - セッション削除時は該当セッションのしおりも削除し、Undo では削除前のしおりを復元する
 - Claude Code 拡張機能のしおり:
   - `codexHistoryViewer.claude.nativeBookmarks.enabled`（既定 OFF）で読み取り専用の自動反映を有効にする。Claude Code ソースと `ui.timeGuide.enabled` が有効な場合に表示する
@@ -874,7 +878,7 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
   - 現在の extension host / VS Code プロファイルで、本拡張の `globalStorageUri` と同じ親ディレクトリにある `anthropic.claude-code/session-bookmarks/<sessionId>.json` を参照する。別プロファイルや別マシンの保存先を探索しない
   - 開いている Claude 主会話の session ID と回答レコード UUID を照合し、本文カードと日付ガイドに青系の読み取り専用マークを表示する。本拡張の黄色いしおりと独立して併記する
   - 主会話の判定は、索引にある対象セッションの保存ルート（索引にない場合は読み込みリクエストの `claudeSessionsRoot`）からの相対配置 `<project>/<sessionId>.jsonl` に基づく。ルートより上位・ルート自体・プロジェクトの名前が `subagents` でも除外しない。子会話の配置、ルート外・相対パス・不正なパス要素は照合対象にしない
-  - Claude Code のマークは削除不可。Claude Code のファイル・状態保存領域への書き込みは行わず、本拡張の `BookmarkStore` にも取り込まない。Claude Code 側の解除や設定 OFF は本拡張のしおりに影響しない。メタデータのエクスポート・インポートの対象にも含めない
+  - Claude Code のマークは読み取り専用として表示する。Claude Code 側の解除や設定 OFF は本拡張のしおりに影響しない。メタデータのエクスポートには本拡張の `BookmarkStore` で管理するしおりを含める。
   - 約 2 秒間隔で開いた会話のしおりだけを確認する。本体履歴の再解析は不要。設定 OFF または対象パネルがなくなると確認処理を停止する
   - 読み取り失敗時は最後の正常値を維持して再試行し、3回連続の失敗で一度だけ警告する。正常読取・不存在・設定OFF・会話切替で失敗回数と通知状態をリセットし、同じ会話のモデル再配信では保持する。ファイル不存在は2回連続確認後に解除として反映する。設定変更・会話切替・パネル破棄をまたぐ遅延結果は破棄する
   - `src/services/claudeNativeBookmarkReader.ts` は通常ファイル・保存先・1 MiB 上限・UTF-8・保存形式・読み取り前後の同一性を検証する。上位フォルダーのリンクを許容し、保存ディレクトリの実パス直下のファイルだけを開く。保存ディレクトリ自体と対象ファイルのリンク、読み取り中の保存先やファイルの交換を拒否する。識別子・本文・完全パスをエラーメッセージへ出力しない
@@ -974,7 +978,8 @@ SQLite方式の履歴ツリーは、起動中に互換キャッシュの要約�
 - `codexHistoryViewer.agentRuns.enabled` が `true` のときだけ関係表示が有効になり、未設定時の既定は無効とする。2.18.1で実験扱いを解除し、設定のリソース使用量表示は維持する。Codex / Claude Codeで既存の同じ設定を共有し、更新時に値をリセットしない。Codex向けに有効化済みならClaudeにもそのまま適用する。両ソースのセッションビューのヘッダーに操作アイコンを表示し、関連する実行がない場合はtoastで通知する。OFFでも子履歴の識別と検索・集計範囲は変えない
 - Claude子はproject、owner、子の相対パスの組で独立したidentityを持ち、rawのsessionIdは変更しない。隣接する`.meta.json`を64 KiBまで型検証し、parentAgentIdは同じproject / owner内だけで解決する。metadata欠落・破損、重複ID、循環、親欠落では直接の親を推測せず部分表示とする。mtime / sizeの変化とsidecar単独の変更も再検証する。探索・設定で確認したrootをChat、Search、Analysis、File History、Transcript、Resume / Handoffへ渡し、入れ子のsubagentsをowner境界と取り違えない。rootがない単独読み取りでは曖昧な階層をpartialとし、projection cacheもroot別に保持する
 - Claude子の最新のUUID連鎖とagentId / isSidechain / ownerから子自身の記録を確定する。同じ所有範囲のmessage.idで並列assistant blockを補完し、parentUuid / sourceToolAssistantUUIDとtool use ID、または一意なtool use IDで対応する結果を補完する。別のowner・agent、継承行、未選択turnは混ぜず、不一致UUID・曖昧な結果はpartialとして扱う。継承文脈は折りたたみカードに分離し、Search / Insights / AIファイル変更履歴は子自身だけを対象とする。`fork-context-ref`はroot内の検証済みowner履歴から復元し、欠損・不一致・循環・上限超過はpartialとする。走査は64 MiB / 250,000行、表示文脈は64,000文字までとし、ownerの更新・消失も解析cacheを無効化する。worker forkはAgent Runsへ所属し、Claude Branch Navigationのprimary候補に含めない
-- Claude子のResumeはowner IDを直接渡さず、ヘッダーの「親セッションを開く」からownerを表示して再開する。この操作と子専用source iconはAgent Runsの設定に依存しない。子の注釈・Pin・タイトルは親と独立し、raw export / importは選択したJSONLと子の相対階層を保持する。付随する本家metadataや親・兄弟をexport / 削除へ暗黙追加しない。metadataなしでimportされた子は親不明として扱う
+- Claude Code のセッション分岐で複製された履歴は、分岐先の親に記録された分岐元と、親子それぞれのツール呼び出し・メタデータを照合して読み取る。照合済みの本文と継承文脈は同じ読み取り結果から表示する。依存ファイルの変更を検出した場合は再照合する。
+- Claude 子の Resume は owner ID を直接渡さず、ヘッダーの「親セッションを開く」から owner を表示して再開する。この操作と子専用 source icon は Agent Runs の設定に依存しない。子の注釈・Pin・タイトルは親と独立し、元データのエクスポートは選択した JSONL と子の相対階層を保持する。付随する本家メタデータや親・兄弟をエクスポート・削除へ暗黙追加しない。
 - Codex JSONL の `session_meta.payload.source.subagent.thread_spawn`、または `source.subagent.other === "guardian"` と同じ payload の `parent_thread_id` の組を親子関係の正本とする。通常agentの親ID・depth・nickname・role・task pathと、Guardianの親IDをboundedに検証し、Guardianはlanguage-neutralな `codexAgent.kind: "guardian"` で保持する。未知のsourceや不正・欠落した親IDは接続せず、本文・時刻・CWD・`thread_source`だけから推測しない
 - Guardianは既存のAgent Runs設定に従い、task labelを「自動承認レビュー（Guardian）」として表示する。既知の審査入力冒頭をAgent Runsの自動タイトルとして表示せず、カスタムタイトルと保存済みsummary・本文は保持する。新設定やコマンドは追加しない
 - Codex agent metadataのentry / file markerはversion 2。旧version 1のsummary cacheは再利用し、関係表示の準備時だけ未確認entryの先頭メタデータを限定再走査する。全成功後は再走査を省略し、部分失敗・キャンセル・世代変更は既存の再試行とstale commit防止に従う。このmetadata backfill自体はsummary / search / analysis cacheを再構築しない。履歴形式・分類の変更に伴うcache無効化は別に管理する。圧縮履歴が有効な場合はJSONL.zstも同じreaderで扱う
@@ -1444,6 +1449,8 @@ CLI 再開用の実行ファイルパス設定は追加しない。CLI executabl
 - `src/agents/claudeAgentMetadata.ts` / `src/sessions/claudeAgentHistory.ts`
   - 設定されたClaude root内のowner / subagents階層と隣接metadataを検証し、project / owner / 子相対パスに束縛したidentityを使う。親子で共有されるraw sessionIdを子の識別に流用せず、異なるsourceやownerの親子関係を結ばない
   - 確認済みrootとownerを保ち、子自身のUUID連鎖、agentId、isSidechain、`fork-context-ref`から所有範囲を分離する。同じmessage.idと明示的なtool useの関係で並列blockと結果を補完し、共通readerへ子自身のレコードを物理行順で渡す。継承文脈は表示用に分離し、欠損・不一致・上限超過はpartialとする。sidecar単独変更と参照ownerの更新・消失も再評価する
+- `src/sessions/claudeAgentFork.ts`
+  - 照合済みの関係と依存ファイルの署名を共通読み取り処理へ渡す。履歴プレビューは照合済みの結果をプロセス内で再利用する。照合に失敗した場合は再試行し、確認できなかった部分プレビューは次の更新で再利用しない。
 - `src/services/historyService.ts` / `src/sessions/sessionSummary.ts`
   - 新規・更新 Codex session の通常 summary 作成時に agent metadata を同時抽出する。Claude子のsummaryは独立identityと検証済みmetadataを持ち、previewには子自身の通常発言だけを使う
   - 互換性のある既存 `cache.v9.json` は設定無効時も利用し、有効化時だけ未確認のCodex entryの `session_meta` を bounded scan して metadata marker version 2 を補完する。旧version 1も未確認として扱い、成功済み entry は再走査せず、全 Codex entry を確認できた場合だけ file marker を付ける
@@ -1526,19 +1533,12 @@ CLI 再開用の実行ファイルパス設定は追加しない。CLI executabl
   - 各readでMementoの現在値と参照同一性を比較し、同一なら検証済みsnapshotとMap / Setを再利用する。別ウィンドウから反映済みの更新や削除は次のreadで取り込み、変更候補も最新値から作る
   - 保存中は直前の公開snapshotを維持する。成功後はその時点の最新Memento値を取り込み、Pin / annotationはその後でeventを発火する。保存失敗時は自分の楽観的更新を公開せず、例外を呼出元へ返す。その後に届く外部更新は通常どおり取り込む
   - Pin / annotationの共有coordinatorを維持し、coordinatorがない場合もstore内のキューで直列化する。異なるExtension Host間の真に同時の書込みや、Mementoへ未伝搬の更新をatomicに統合する仕組みは追加しない
-  - Raw import sidecarの一括置換／補償rollback後に呼ぶ`notifyChanged()`はcacheを破棄してからeventを発火し、次回readで実際のMemento値を再検証する
 - `src/services/hiddenSessionStore.ts`
   - セッションの非表示状態を `globalState` に保存し、identity key を正本、正規化 path を補助キーとして active / archived 間の移動へ追従する
   - 単体・複数の非表示 / 再表示、Undo、削除時の退避と復元、再スキャン後の照合を一括更新で扱う
 - `src/services/sessionMetadataBackupService.ts`
   - タグ、ノート、カスタムタイトル、非表示、ピン、メッセージ等のしおりを、Raw JSONLエクスポートのsidecarとして絶対パスを含めない version 付き JSONへ保存する。メタデータが空のセッションもlocatorだけのrecordを出力する
-  - Raw import時の検証済みmanifest file対応表を起点に、sourceとsession IDまたはsourceと相対パスでsidecar recordを一意に照合し、対応表外、未一致、曖昧な項目を変更しない
-  - Raw importの完全置換では、タグ / ノート / カスタムタイトル / 非表示 / ピン / しおりを復元元と同じ状態へ置き換え、復元元にない値は削除または解除する。しおりを1件でも復元先JSONL上で一意検証できないセッションは、そのしおり集合だけを変更しない
-  - 全入力と全照合を検証してメモリ上へ staging してから、共通metadata mutation coordinator内でメタデータ種別ごとに一括保存する。保存失敗時は開始前 snapshot へcommitと逆順で補償ロールバックする
-  - preview時の照合先、復元元metadata、再構築済みbookmark key、既存metadataをfingerprint化し、確認後に復元planが変化していれば書込前にstaleとして中止する
-  - Raw export sidecarはUTF-8 BOMなし、最大32 MiBとし、未知format/version、不正UTF-8、絶対path、path traversal、上限超過を拒否する。Raw importのmanifestはUTF-8 BOMなし、最大16 MiB、最大200,000 file entryとして相対pathとsymlink解決後のroot内包含を検証する。manifest V2またはsidecarが欠損・破損していてもJSONL importは維持し、metadata側の失敗を別に通知する
-  - 有効なV2 importはJSONLとmetadataへの全書き込み前に事前計画し、modalで`すべて復元` / `セッションデータのみ` / 既存重複対象がある場合の`メタデータのみ` / キャンセルを選ぶ。キャンセル時は何も変更せず、`メタデータのみ`はJSONLを変更しない
-  - metadata保存成功後のHistory再読込に失敗してもrestore失敗へ読み替えず、確定済みmetadataを維持して手動refreshを案内する
+  - メタデータの JSON は UTF-8 BOM なし、最大 32 MiB とする。メタデータ単体のエクスポートでは、出力前に形式、版、相対パス、項目数を検証する。
 - View / filter state
   - 起動時表示の既定値はユーザー設定、前回状態は既存のworkspaceState、起動中の保留・終端はExtension Hostが所有する。`src/types/viewStartupState.ts`は保存値・既定値・解決済みcurrent groupから起動候補を決定する純粋helperで、index読込や永続化は行わない
   - Historyの日付 / `ProjectSelection` / source / tag / `displayTarget` / compressionは`HistoryFilterStateV3`として`workspaceState`に保存する。compressionは`all` / `compressed` / `uncompressed`で、旧データの未指定は`all`として扱う。`ProjectSelection`がHistory / Searchの実効project集合の正本で、project display / project scope / view modeはV3の対象集合に含めず独立して保存する。`historyProjectScope=currentGroup`は、V3 selectionが現在workspaceのcanonical group 1件と一致する場合だけ有効なtoolbar由来状態とする
@@ -2625,8 +2625,8 @@ git diff --check
 - active Codex session のセッションビュー / 履歴 Webview には `Move to Archive` ボタンが表示されない
 - active Codex session の右クリックメニューには `Move to Archive` だけが表示され、`Move to Codex History` は表示されない
 - archived Codex session の右クリックメニューには `Move to Codex History` だけが表示され、`Move to Archive` は表示されない
-- `Move to Archive` / `Move to Codex History` はカスタムタイトル系 action の下に区切って表示され、Delete はさらに下に区切って表示される
-- archived Codex session では `Resume in Codex` と `Promote to Today (Copy)` が表示されない
+- `Move to Archive` / `Move to Codex History` はカスタムタイトル系 action の下に区切って表示される
+- archived Codex session では `Resume in Codex` が表示されない。
 - `Move to Archive` は公式 Codex provider の `thread/archive` を使い、filesystem fallback しない
 - `Move to Codex History` は公式 Codex provider の `thread/unarchive` を優先し、使えない場合は filesystem Move に fallback する
 - `Move to Codex History` の filesystem fallback では、作成日の `<YYYY>/<MM>/<DD>` へ移動される
@@ -2723,12 +2723,8 @@ git diff --check
 - History / Pinned / Search で複数セッションを非表示 / 再表示でき、Undo 後に直前の状態へ戻る。非表示セッションはHistoryが`非表示のみ` / `すべて`のときだけSearchに出て、Search／Pinnedの双方で非表示表示と再表示操作が使える
 - 非表示セッションも File AI Change History には表示される
 - History Insights の表示対象5種類が History と同じ集合を集計し、`履歴にも適用` で同じ表示対象を History へ反映する
-- 生 JSONL export / import のsidecar復元で、タグ、メモ、カスタムタイトル、非表示、ピン留め、ブックマークが移行される。生JSONLではCodexの通常／アーカイブ保存場所も保持される
-- 重複IDを上書きする場合、タグ、メモ、カスタムタイトル、非表示、ピン留め、ブックマークが復元元と同じ状態へ置換され、復元元に存在しない情報は削除または解除される
-- Raw importのmodalで`セッションデータのみ`を選ぶとメタデータは変わらず、既存重複対象がある場合の`メタデータのみ`ではJSONLが変わらず、キャンセルでは両方が変わらない
-- Raw importで上書き対象JSONLが全byte一致する場合、確認dialogと完了通知は `変更不要` と表示し、`スキップ` や `上書き` に重複計上せず、JSONLのtimestampも更新しない
-- Raw importでタグ／メモを復元すると、復元前から開いているセッションビューにも手動reloadなしで反映され、ページ内検索結果も最新値へ追従する
-- 不正schema、上限超過、絶対パス、path traversal、曖昧照合を含むメタデータは安全に拒否またはスキップされ、保存失敗時は復元前状態へ戻る
+- 元データとメタデータ単体のエクスポートで、タグ、メモ、カスタムタイトル、非表示、ピン留め、ブックマークを確認する。履歴インポートと「今日へコピー」の旧コマンドは呼び出せず、Codex の直接削除対象は拒否される。
+- Agent Runs を有効にし、履歴とピン留めに表示される Claude Code の親・子セッションで右クリックの `Delete` を確認する。Codex と Antigravity のセッションは削除メニューの表示対象から外れる。
 - Codex / Claude Code のどちらか一方だけが有効な場合でも、表示中セッション右クリックに `他の AI へ引き継ぎ` 階層メニューが表示される
 - `他の AI へ引き継ぎ` 配下で、Codex と Claude Code の両方が有効な Codex セッションには `Claude Code へ引き継ぐ` が表示され、Claude Code セッションや Claude Code 無効時の Codex セッションには表示されない
 - `codexHistoryViewer.handoff.enabled = false` のとき、表示中セッション右クリックに `他の AI へ引き継ぎ` 階層メニューが表示されず、Control の `Delete Handoff Files` と Status の Handoff 件数 / 容量は表示される
@@ -2836,7 +2832,7 @@ git diff --check
 - 診断ログにセッションパス、セッションID、メッセージ本文が含まれない
 - Status の容量表示と件数表示が更新される
 - Status の最下部に拡張機能バージョンが表示される
-- Import / Export が両ソースで正しく動く
+- Codex と Claude Code の元データのエクスポートと、設定専用バックアップのエクスポート・インポートを確認する
 - Markdown transcript にローカルパスが含まれるため、共有前確認が必要なことを案内できている
 - `history.dateBasis` を `started` / `lastActivity` で切り替えると履歴ツリーの日付グループが正しく変わる
 - `chat.openPosition = top` のとき、移動先指定のないセッションタイムライン表示が先頭から開く

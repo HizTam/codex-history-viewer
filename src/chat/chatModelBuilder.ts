@@ -109,6 +109,7 @@ import {
   type CodexRolloutRecordKind,
 } from "../sessions/codexRolloutCompatibility";
 import { CodexQuestionReplyResolver } from "../sessions/codexQuestionReplies";
+import { associateCodexQuestion, ClaudePendingQuestionTracker, CodexPendingQuestionTracker, type ChatPendingQuestion } from "./chatPendingQuestion";
 import {
   CodexFileChangeEventDeduper,
   isSuccessfulCodexFileChangeEvent,
@@ -136,6 +137,7 @@ export interface ChatSessionModelBuildOptions {
   historyPlan?: CodexLogicalHistoryPlan;
   exactHistoryLeafPath?: boolean;
   performanceProbe?: PerformanceProbe;
+  onPendingQuestion?: (question: ChatPendingQuestion, verify?: () => Promise<boolean>) => void;
 }
 
 export interface ChatPatchEntryDetailTarget {
@@ -163,6 +165,7 @@ export interface ChatTimelineBuildResult {
   hasClaudeNotice?: true;
   claudeNoticeBookmarkBoundary?: ClaudeNoticeBookmarkBoundary;
   claudeNoticeBookmarkReadState?: "stable" | "unavailable";
+  pendingQuestion?: ChatPendingQuestion;
 }
 
 export interface ChatTimelineRecordInput extends Omit<SessionJsonlRecord, "value"> {
@@ -219,6 +222,7 @@ async function buildChatSessionModelInternal(
     ...(timeline.latestTurnId ? { latestTurnId: timeline.latestTurnId } : {}),
   };
   if (timeline.claudeNoticeBookmarkReadState) setClaudeNoticeBookmarkReadState(model, timeline.claudeNoticeBookmarkReadState);
+  if (timeline.pendingQuestion) options.onPendingQuestion?.(timeline.pendingQuestion);
   return {
     model,
     activityEvidence: timeline.activityEvidence ?? createChatSourceActivityEvidence(),
@@ -282,13 +286,19 @@ async function readTimelineItems(
   collectActivityEvidence: boolean,
 ): Promise<ChatTimelineBuildResult> {
   const readStamp = () => stat(fsPath).catch(() => undefined);
-  const [before, accumulator] = await Promise.all([
+  const [before, accumulator, claudeProjection] = await Promise.all([
     source === "claude" ? readStamp() : undefined,
     createChatTimelineRecordAccumulator(fsPath, source, meta.cwd, options, collectActivityEvidence),
+    source === "claude" ? resolveClaudeAgentHistory(fsPath, options) : undefined,
   ]);
   let codexHasRollback = false;
+  const codexQuestion = options.onPendingQuestion && source === "codex" && options.historyPlan?.complete && meta.id
+    ? new CodexPendingQuestionTracker(fsPath, meta.id) : undefined;
+  const claudeQuestion = options.onPendingQuestion && source === "claude" && meta.id
+    ? new ClaudePendingQuestionTracker(meta.id) : undefined;
   const readOptions = {
     claudeSessionsRoot: options.claudeSessionsRoot,
+    ...(source === "claude" ? { claudeAgentProjection: claudeProjection } : {}),
     applyCodexRollbacks: true,
     onCodexRollback: () => { codexHasRollback = true; },
     sessionInventory: options.sessionInventory,
@@ -299,13 +309,18 @@ async function readTimelineItems(
   const read = async (target: ChatTimelineRecordAccumulator, tracked: boolean): Promise<ChatTimelineBuildResult> => {
     for await (const record of readSessionJsonlRecords(fsPath, source,
       tracked ? readOptions : { ...readOptions, performanceProbe: undefined })) {
+      if (tracked) {
+        codexQuestion?.observe(record);
+        claudeQuestion?.observe(record.value);
+      }
       const pending = target.accept(record);
       if (pending) await pending;
     }
     return target.finalize();
   };
   const timeline = await read(accumulator, true);
-  const agentHistory = meta.historySource === "claude" ? await resolveClaudeAgentHistory(fsPath, options) : undefined;
+  const pendingQuestion = codexQuestion?.snapshot(timeline.items) ?? claudeQuestion?.snapshot();
+  const agentHistory = meta.historySource === "claude" ? claudeProjection : undefined;
   const inheritedContext: ChatProtocolContextItem | undefined = agentHistory && (agentHistory.context || agentHistory.partial)
     ? { type: "protocolContext", source: "claude", kind: "agentInherited", messageIndex: 0,
       text: agentHistory.context, partial: agentHistory.partial, truncated: agentHistory.contextTruncated }
@@ -330,7 +345,7 @@ async function readTimelineItems(
     applyClaudeNoticeBookmarkCompatibility(timeline.items, priorItems, timeline.claudeNoticeBookmarkBoundary);
     timeline.claudeNoticeBookmarkReadState = priorItems ? "stable" : "unavailable";
   }
-  return { ...timeline, ...(codexHasRollback ? { codexHasRollback: true } : {}) };
+  return { ...timeline, ...(codexHasRollback ? { codexHasRollback: true } : {}), ...(pendingQuestion ? { pendingQuestion } : {}) };
 }
 
 interface MatchedToolCall {
@@ -1131,6 +1146,7 @@ function indexCodexEventRecord(
       isContext: false,
       ...(restrictedQuestion ? { codexAnswerRestricted: true } : {}),
     };
+    if (asyncQuestion && options.onPendingQuestion) associateCodexQuestion(item, asyncQuestion.itemId);
     items.push(item);
     observeCodexItemTurn(turnState, turnId, timestampIso);
     rememberAssistantCitationTarget(memoryCitationState, item, items.length - 1, payloadPhase,

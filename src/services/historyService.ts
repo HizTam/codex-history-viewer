@@ -1,4 +1,6 @@
 import { readClaudeAgentMetadata, parseClaudeAgentPath } from "../agents/claudeAgentMetadata";
+import { CLAUDE_FORK_UNAVAILABLE, observeClaudeAgentFork } from "../sessions/claudeAgentFork";
+import { ClaudeForkObservationIncompleteError } from "../sessions/claudeAgentHistory";
 import * as vscode from "vscode";
 import * as path from "node:path";
 import { STORAGE_CONTRACT_FINGERPRINT } from "../generated/storageContractFingerprint";
@@ -338,6 +340,7 @@ export class HistoryService {
   private persistedCacheFingerprint: string | null = null;
   private logicalPlanSignaturesByCacheKey: ReadonlyMap<string, string> = new Map();
   private readonly summaryFingerprintCache = new WeakMap<SessionSummary, string>();
+  private readonly claudeForkSummarySignatures = new WeakMap<CacheEntryV1, string>();
   private obsoleteHistoryCacheCleanupPending = true;
   private codexAgentMetadataComplete = false;
   private codexAgentMetadataVerifiedCacheKeys = new Set<string>();
@@ -1515,7 +1518,7 @@ export class HistoryService {
     for (const [cacheKey, entry] of Object.entries(nextEntries)) {
       const resolvedSummary = summariesByKey.get(cacheKey);
       if (!resolvedSummary || entry.summary === resolvedSummary) continue;
-      nextEntries[cacheKey] = { ...entry, summary: resolvedSummary };
+      nextEntries[cacheKey] = this.replaceCachedSummary(entry, resolvedSummary);
     }
 
     sortSummariesByDisplayDate(resolvedSummaries);
@@ -1659,19 +1662,24 @@ export class HistoryService {
 
     const cached = cachedEntries[key];
     const claudeAgent = file.source === "claude" ? await readClaudeAgentMetadata(fsPath, file.rootPath) : undefined;
+    const forkOptions = { token, cancellationErrorFactory: () => new vscode.CancellationError() };
+    let forkSignature = claudeAgent ? (await observeClaudeAgentFork(fsPath, file.rootPath, forkOptions))?.signature : undefined;
+    throwIfHistoryRebuildCancelled(token);
     const sameClaudeAgent = JSON.stringify(cached?.summary.meta.claudeAgent) === JSON.stringify(claudeAgent);
     if (cached && sameClaudeAgent && cached.summary.fsPath === fsPath && cached.summary.source === file.source &&
         cached.summary.storage.rootKind === file.rootKind && cached.summary.storage.archiveState === file.archiveState &&
         normalizeFsPathKey(cached.summary.storage.rootPath) === normalizeFsPathKey(file.rootPath) &&
+        forkSignature !== CLAUDE_FORK_UNAVAILABLE && this.claudeForkSummarySignatures.get(cached) === forkSignature &&
         cached.mtimeMs === inputStamp.mtimeMs && cached.size === inputStamp.size) {
       performanceProbe?.add("cacheHitCount");
       const sizedSummary = cached.summary.fileSizeBytes === inputStamp.size
         ? cached.summary
         : { ...cached.summary, fileSizeBytes: inputStamp.size };
       const summary = applyHistoryDateBasis(sizedSummary, historyDateBasis);
+      const entry = this.replaceCachedSummary(cached, summary);
       return emptyRefreshFileResult({
         cacheKey: key,
-        entry: summary === cached.summary ? cached : { ...cached, summary },
+        entry,
         summary,
         cacheHit: 1,
       });
@@ -1680,7 +1688,8 @@ export class HistoryService {
     const summaryStartedAt = nowMs();
     performanceProbe?.add("cacheMissCount");
     let observedUnstable = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let forkIncomplete = false;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       let builtSummary: SessionSummary | null;
       try {
         builtSummary = await buildSessionSummary({
@@ -1698,9 +1707,16 @@ export class HistoryService {
           performanceProbe,
           token,
           cancellationErrorFactory: () => new vscode.CancellationError(),
+          requireStableClaudeFork: !forkIncomplete,
         });
       } catch (error) {
         throwIfHistoryRebuildCancelled(token);
+        if (error instanceof ClaudeForkObservationIncompleteError && attempt < 2) {
+          observedUnstable = true;
+          forkIncomplete = attempt === 1;
+          if (forkIncomplete) performanceProbe?.setOutcome("partial");
+          continue;
+        }
         performanceProbe?.setOutcome("partial");
         return emptyRefreshFileResult({
           cacheMiss: 1,
@@ -1714,6 +1730,8 @@ export class HistoryService {
       throwIfHistoryRebuildCancelled(token);
       const verifiedStamp = await readHistoryInputStamp(fsPath, "postScan", performanceProbe);
       const verifiedClaudeAgent = file.source === "claude" ? await readClaudeAgentMetadata(fsPath, file.rootPath) : undefined;
+      const verifiedForkSignature = verifiedClaudeAgent
+        ? (await observeClaudeAgentFork(fsPath, file.rootPath, forkOptions))?.signature : undefined;
       throwIfHistoryRebuildCancelled(token);
       if (!verifiedStamp) {
         performanceProbe?.setOutcome("partial");
@@ -1727,10 +1745,12 @@ export class HistoryService {
         });
       }
       if (!areSameHistoryInputStamp(inputStamp, verifiedStamp) ||
-        JSON.stringify(builtSummary?.meta.claudeAgent) !== JSON.stringify(verifiedClaudeAgent)) {
+        JSON.stringify(builtSummary?.meta.claudeAgent) !== JSON.stringify(verifiedClaudeAgent) ||
+        forkSignature !== verifiedForkSignature) {
         observedUnstable = true;
         if (attempt === 0) {
           inputStamp = verifiedStamp;
+          forkSignature = verifiedForkSignature;
           continue;
         }
         performanceProbe?.setOutcome("partial");
@@ -1760,14 +1780,17 @@ export class HistoryService {
         { ...builtSummary, fileSizeBytes: inputStamp.size },
         historyDateBasis,
       );
+      const entry: CacheEntryV1 = {
+        mtimeMs: inputStamp.mtimeMs,
+        size: inputStamp.size,
+        summary,
+        ...(summary.source === "codex" ? { codexAgentMetadataVersion: CODEX_AGENT_METADATA_VERSION } : {}),
+      };
+      const summarySignature = forkIncomplete ? CLAUDE_FORK_UNAVAILABLE : forkSignature;
+      if (summarySignature) this.claudeForkSummarySignatures.set(entry, summarySignature);
       return emptyRefreshFileResult({
         cacheKey: key,
-        entry: {
-          mtimeMs: inputStamp.mtimeMs,
-          size: inputStamp.size,
-          summary,
-          ...(summary.source === "codex" ? { codexAgentMetadataVersion: CODEX_AGENT_METADATA_VERSION } : {}),
-        },
+        entry,
         summary,
         cacheMiss: 1,
         summaryOk: 1,
@@ -1917,6 +1940,7 @@ export class HistoryService {
     for (const cacheKey of Object.keys(cache.entries).sort()) {
       const entry = cache.entries[cacheKey];
       if (!entry) return undefined;
+      if (this.claudeForkSummarySignatures.has(entry)) continue;
       const entrySummaryFingerprint = buildSessionSummaryFingerprint(
         entry.summary,
         this.summaryFingerprintCache,
@@ -1948,6 +1972,14 @@ export class HistoryService {
       cache.dateTimeSettingsKey,
       cacheRows,
     ]);
+  }
+
+  private replaceCachedSummary(entry: CacheEntryV1, summary: SessionSummary): CacheEntryV1 {
+    if (entry.summary === summary) return entry;
+    const next = { ...entry, summary };
+    const signature = this.claudeForkSummarySignatures.get(entry);
+    if (signature) this.claudeForkSummarySignatures.set(next, signature);
+    return next;
   }
 
   private async resolveDisplayTitles(
@@ -1999,13 +2031,16 @@ export class HistoryService {
   }
 
   private async writeCacheFile(cache: CacheFileV9, options: { beforeCommit?: () => void; performanceProbe?: PerformanceProbe; token?: vscode.CancellationToken }): Promise<void> {
+    // Cached startup previews cannot revalidate in-memory fork dependencies.
+    const durableEntries = Object.entries(cache.entries).filter(([, entry]) => !this.claudeForkSummarySignatures.has(entry));
+    const durable = { ...cache, entries: Object.fromEntries(durableEntries) };
     if (this.operationUsesSqlite && this.sqliteValues) {
       if (this.cachePreparationError) throw this.cachePreparationError;
-      const { entries, ...header } = cache;
+      const { entries, ...header } = durable;
       await this.sqliteValues.save(historySqliteContextFromCache(cache), { header, entries }, options);
       return;
     }
-    await writeJson(this.getCacheUri(), cache, options);
+    await writeJson(this.getCacheUri(), durable, options);
   }
 
   private async readCacheFile(performanceProbe?: PerformanceProbe, config = this.config,

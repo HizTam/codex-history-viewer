@@ -601,7 +601,10 @@ export class SqliteCacheEngine {
 
   private close(id: string): null {
     const read = this.readers.get(handle(id));
-    if (read) { this.readers.delete(id); read.db.close(); }
+    if (read) {
+      read.db.close();
+      this.readers.delete(id);
+    }
     return null;
   }
 
@@ -618,10 +621,16 @@ export class SqliteCacheEngine {
     const db = this.db();
     const row = db.prepare(observe && this.canObserveCheckpoint ? "PRAGMA wal_checkpoint(NOOP)" : "PRAGMA wal_checkpoint(PASSIVE)").get();
     const pageSize = db.prepare("PRAGMA page_size").get()?.page_size;
-    if (!row || typeof row.busy !== "number" || typeof row.log !== "number" || typeof row.checkpointed !== "number"
-      || row.busy < 0 || row.log < 0 || row.checkpointed < 0 || typeof pageSize !== "number" || !Number.isSafeInteger(pageSize) || pageSize <= 0) {
+    if (!row || (row.busy !== 0 && row.busy !== 1) || typeof row.log !== "number" || typeof row.checkpointed !== "number"
+      || !Number.isSafeInteger(row.log) || !Number.isSafeInteger(row.checkpointed)
+      || typeof pageSize !== "number" || !Number.isSafeInteger(pageSize) || pageSize <= 0) {
       throw new SqliteCacheError("walPressure");
     }
+    // SQLite can leave both counts unavailable when another connection holds the checkpoint lock.
+    if (row.busy === 1 && row.log === -1 && row.checkpointed === -1) {
+      return { busy: row.busy, pendingBytes: null, readers: this.readers.size };
+    }
+    if (row.log < 0 || row.checkpointed < 0) throw new SqliteCacheError("walPressure");
     const pendingBytes = Math.max(0, row.log - row.checkpointed) * pageSize;
     if (!Number.isSafeInteger(pendingBytes)) throw new SqliteCacheError("walPressure");
     return { busy: row.busy, pendingBytes, readers: this.readers.size };

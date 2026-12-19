@@ -82,13 +82,6 @@ export class ControlTreeDataProvider implements vscode.TreeDataProvider<UtilityN
         command: { command: "codexHistoryViewer.undoLastAction", title: "" },
       }),
       makeAction({
-        id: "importSessions",
-        label: t("control.action.import"),
-        description: t("control.action.import.description"),
-        icon: new vscode.ThemeIcon("cloud-upload"),
-        command: { command: "codexHistoryViewer.importSessions", title: "" },
-      }),
-      makeAction({
         id: "rebuildCache",
         label: t("maintenance.action.rebuildCache"),
         description: t("maintenance.action.rebuildCache.description"),

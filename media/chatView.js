@@ -395,6 +395,11 @@
   let resumeSessionDataPending = false;
   /** @type {{ revision: number, sessionId?: string, fileName: string, filePath: string } | null} */
   let sessionInfoSnapshot = null;
+  let pendingQuestion = null;
+  let questionExpiryTimer;
+  let lastQuestionRevision = 0;
+  let invalidatedQuestionRevision = 0;
+  let followNavigationRevision = 0;
   /** @type {{ timeZone?: string }} */
   let dateTime = {};
   let toolDisplayMode = "detailsOnly";
@@ -711,6 +716,7 @@
     persistRestorePosition({ immediate: true });
   });
   window.addEventListener("pagehide", () => {
+    stopQuestionExpiryTimer();
     visibleLayoutReturnPending = true;
     activateVisibleLayoutAtomicMask();
     debugVisibleLayout("pagehide");
@@ -719,6 +725,7 @@
     persistRestorePosition({ immediate: true });
   });
   window.addEventListener("pageshow", () => {
+    scheduleQuestionExpiry();
     debugVisibleLayout("pageshow");
     scheduleVisibleLayoutResume();
   });
@@ -734,6 +741,7 @@
   document.addEventListener("visibilitychange", () => {
     debugVisibleLayout("visibilitychange", { state: document.visibilityState });
     if (document.visibilityState === "hidden") {
+      stopQuestionExpiryTimer();
       stopRunningTurnElapsedTimer();
       visibleLayoutReturnPending = true;
       activateVisibleLayoutAtomicMask();
@@ -741,6 +749,7 @@
       persistCurrentChatOpenPosition({ immediate: true });
       persistRestorePosition({ immediate: true });
     } else if (document.visibilityState === "visible") {
+      scheduleQuestionExpiry();
       scheduleVisibleLayoutResume();
     }
   });
@@ -1099,6 +1108,7 @@
       return;
     }
     if (msg.type === "nativeSourceUnavailable") {
+      if (model?.meta?.historySource === "antigravity") invalidateQuestion();
       i18n = msg.i18n || i18n;
       let notice = document.getElementById("nativeSourceUnavailable");
       if (!notice) {
@@ -1362,6 +1372,9 @@
       return;
     }
     if (msg.type === "sessionData") {
+      const incomingSessionInfo = normalizeSessionInfoSnapshot(msg.sessionInfo);
+      if (incomingSessionInfo && incomingSessionInfo.revision < lastQuestionRevision) return;
+      if (incomingSessionInfo) lastQuestionRevision = incomingSessionInfo.revision;
       document.getElementById("nativeSourceUnavailable")?.remove();
       const incomingModelFingerprint = normalizeChatRenderFingerprint(msg.modelFingerprint);
       const reusesCurrentModel = msg.reuseCurrentModel === true;
@@ -1371,6 +1384,7 @@
           !incomingModelFingerprint ||
           incomingModelFingerprint !== currentModelRenderFingerprint);
       if (currentModelUnavailable) {
+        invalidateQuestion();
         requestReload();
         return;
       }
@@ -1469,9 +1483,12 @@
       model = incomingModel;
       currentModelRenderFingerprint = incomingModelFingerprint;
       i18n = msg.i18n || {};
-      sessionInfoSnapshot = normalizeSessionInfoSnapshot(msg.sessionInfo);
+      sessionInfoSnapshot = incomingSessionInfo;
       rolloutSwitchPending = false;
       applyRolloutNotice(msg.rolloutNotice);
+      const previousQuestion = pendingQuestion;
+      pendingQuestion = normalizePendingQuestion(msg.pendingQuestion);
+      scheduleQuestionExpiry();
       applyResumeSnapshotSafely(msg.cliResume, { fromSessionData: true, update: false });
       dateTime = msg.dateTime || {};
       isClaudeAgent = msg.claudeAgent === true;
@@ -1618,6 +1635,7 @@
       );
       if (!canReuseToolbarPresentation) updateToolbar();
       if (reusedSessionDataRender) {
+        if (JSON.stringify(previousQuestion) !== JSON.stringify(pendingQuestion)) renderQuestionPresentation();
         if (!hasSameSessionInfoPresentation(previousSessionInfoSnapshot, sessionInfoSnapshot)) {
           renderCurrentSessionMetadata();
         }
@@ -6462,6 +6480,7 @@
     const resumeTargetChanged = Boolean(token) !== Boolean(rolloutNoticeToken);
     if (token !== rolloutNoticeToken) rolloutSwitchPending = false;
     rolloutNoticeToken = token;
+    if (token) invalidateQuestion();
     if (resumeTargetChanged) {
       closeResumeMethodMenu();
       updateResumeToolbarSafely();
@@ -7759,6 +7778,8 @@
 
   function resetSessionScopedUiState() {
     cancelRenderAfterCurrent();
+    pendingQuestion = null;
+    stopQuestionExpiryTimer();
     resetPageSearchState();
     if (imagePreview || isImagePreviewOpen()) closeImagePreview();
     resetImageDataCache();
@@ -7828,6 +7849,7 @@
   }
 
   function openPageSearch() {
+    followNavigationRevision += 1;
     hideTurnQuotaTooltip();
     if (isMermaidPaneOpen()) closeMermaidPane({ restoreFocus: false });
     if (branchOverlayOpen) closeBranchOverlay({ restoreFocus: false, restorePageSearch: false });
@@ -10041,6 +10063,7 @@
     if (timelineEl.childElementCount === 0 && Array.isArray(model.items)) {
       appendEmptyTimelineCard(showDetails ? null : getDetailsOnlyTimelineNotice(items));
     }
+    if (pendingQuestion) renderQuestionPresentation();
     refreshStickyUserRows();
     schedulePatchLayoutSync();
     updateTimeGuide({ afterPaint: true, rebuildItems: true });
@@ -17716,6 +17739,7 @@
   }
 
   function revealPatchTarget(target, onRestored) {
+    followNavigationRevision += 1;
     const finish = () => {
       if (typeof onRestored === "function") onRestored();
     };
@@ -17829,6 +17853,7 @@
   }
 
   function revealMessage(messageIndex, onRestored, searchSeed) {
+    followNavigationRevision += 1;
     const finish = () => {
       if (typeof onRestored === "function") onRestored();
     };
@@ -17962,14 +17987,136 @@
     });
   }
 
+  function normalizePendingQuestion(value) {
+    const revision = sessionInfoSnapshot?.revision;
+    const now = Date.now();
+    if (!value || typeof value !== "object" || !revision || revision <= invalidatedQuestionRevision || rolloutNoticeToken ||
+        model?.compressed === true || model?.sessionLocation?.archiveState === "archived") return null;
+    const cards = value.cards ?? [];
+    const live = value.live;
+    const questions = live?.questions ?? [];
+    const validExpiry = (expiry) => Number.isSafeInteger(expiry) && expiry > 0 && expiry - now <= 30 * 60 * 1000;
+    if (!Array.isArray(cards) || cards.length > 32 || !Array.isArray(questions) || questions.length > 32 ||
+        (live !== undefined && (!live || !questions.length || !validExpiry(live.expiresAtMs))) ||
+        cards.length && model?.meta?.historySource !== "codex") return null;
+    const indices = new Set();
+    for (const card of cards) {
+      if (!card || !Number.isSafeInteger(card.messageIndex) || card.messageIndex < 1 || indices.has(card.messageIndex) ||
+          !Number.isSafeInteger(card.remaining) || !Number.isSafeInteger(card.total) ||
+          card.remaining < 1 || card.remaining > card.total || card.total > 32 || !validExpiry(card.expiresAtMs)) return null;
+      indices.add(card.messageIndex);
+    }
+    let length = 0;
+    for (const entry of questions) {
+      const options = entry?.options ?? [];
+      if (!Array.isArray(options) || options.length > 64) return null;
+      for (const text of [entry?.title, ...options]) {
+        if (typeof text !== "string" || !text.trim() || text.length > 16384) return null;
+        length += text.length;
+        if (length > 262144) return null;
+      }
+    }
+    const freshCards = cards.filter(card => card.expiresAtMs > now);
+    const freshLive = live?.expiresAtMs > now ? live : undefined;
+    return freshCards.length || freshLive ? { cards: freshCards, live: freshLive } : null;
+  }
+
+  function invalidateQuestion() {
+    invalidatedQuestionRevision = lastQuestionRevision;
+    pendingQuestion = null;
+    stopQuestionExpiryTimer();
+    renderQuestionPresentation();
+  }
+
+  function stopQuestionExpiryTimer() {
+    clearTimeout(questionExpiryTimer);
+    questionExpiryTimer = undefined;
+  }
+
+  function scheduleQuestionExpiry() {
+    stopQuestionExpiryTimer();
+    if (!pendingQuestion) return;
+    const now = Date.now();
+    const cards = pendingQuestion.cards.filter(card => card.expiresAtMs > now);
+    const live = pendingQuestion.live?.expiresAtMs > now ? pendingQuestion.live : undefined;
+    if (!cards.length && !live) return invalidateQuestion();
+    if (cards.length !== pendingQuestion.cards.length || live !== pendingQuestion.live) {
+      pendingQuestion = { cards, live };
+      renderQuestionPresentation();
+    }
+    if (document.visibilityState === "visible") {
+      const nextExpiry = Math.min(...cards.map(card => card.expiresAtMs), live?.expiresAtMs ?? Infinity);
+      questionExpiryTimer = setTimeout(scheduleQuestionExpiry, Math.max(1, nextExpiry - Date.now()));
+    }
+  }
+
+  function renderQuestionPresentation() {
+    document.getElementById("activeQuestionCard")?.remove();
+    for (const bubble of timelineEl.querySelectorAll(".questionIsWaiting")) {
+      bubble.classList.remove("questionIsWaiting");
+      bubble.querySelector(".questionStatusLabel")?.remove();
+    }
+    if (!pendingQuestion) return;
+    const now = Date.now();
+    const waiting = getSafeUiText(i18n.questionWaiting, localization.defaults.questionWaiting);
+    for (const { messageIndex, remaining, total, expiresAtMs } of pendingQuestion.cards) {
+      if (expiresAtMs <= now) continue;
+      const bubble = document.getElementById(`msg-${messageIndex}`);
+      if (!bubble?.matches(".bubble.assistant") || !timelineEl.contains(bubble)) continue;
+      const tags = bubble.querySelector(":scope > .metaLine > .metaTags");
+      if (!tags) continue;
+      bubble.classList.add("questionIsWaiting");
+      const label = total === 1 ? waiting : `${waiting} (${remaining}/${total})`;
+      const status = el("span", { className: "questionStatusLabel", textContent: label });
+      status.dataset.pageSearchIgnore = "true";
+      tags.appendChild(status);
+    }
+    if (!pendingQuestion.live || pendingQuestion.live.expiresAtMs <= now) return;
+    const card = el("section", { id: "activeQuestionCard", className: "bubble assistant questionIsWaiting" });
+    card.dataset.pageSearchIgnore = "true";
+    card.setAttribute("aria-label", waiting);
+    card.appendChild(el("div", { className: "questionStatusLabel", textContent: waiting }));
+    for (const question of pendingQuestion.live.questions) {
+      const body = el("div", { className: "messageBody" });
+      body.appendChild(el("div", { className: "textBlock", textContent: question.title }));
+      if (question.options?.length) {
+        const choices = el("ul");
+        for (const option of question.options) choices.appendChild(el("li", { textContent: option }));
+        body.appendChild(choices);
+      }
+      card.appendChild(body);
+    }
+    if (timelineEl.contains(runningTurnAnchorEl)) {
+      runningTurnAnchorEl.before(card);
+      return;
+    }
+    const turnId = normalizeTurnId(model?.activeTurnId);
+    const turns = turnId ? timelineEl.querySelectorAll(`:scope > .turnBlock[data-turn-id="${cssEscape(turnId)}"]`) : [];
+    const turn = turns[turns.length - 1] ?? timelineEl;
+    const end = turn.querySelector(":scope > .turnEndMarker:last-child");
+    if (end) end.before(card);
+    else turn.appendChild(card);
+  }
+
   function restoreScrollToBottom(onRestored) {
     // Follow the latest content card after DOM updates finish.
+    const revision = sessionInfoSnapshot?.revision;
+    const navigation = followNavigationRevision;
+    const mode = autoRefreshMode;
+    const isCurrent = () => sessionInfoSnapshot?.revision === revision && followNavigationRevision === navigation &&
+      autoRefreshMode === mode && !isPageSearchOpen();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        scrollToLatestFollowTarget({ persist: false });
+        if (!isCurrent()) return;
+        scrollToLatestFollowTarget();
         requestAnimationFrame(() => {
-          scrollToLatestFollowTarget({ persist: true });
-          if (typeof onRestored === "function") onRestored();
+          if (!isCurrent()) return;
+          scrollToLatestFollowTarget();
+          requestAnimationFrame(() => {
+            if (!isCurrent()) return;
+            persistCurrentChatOpenPosition({ immediate: true });
+            if (typeof onRestored === "function") onRestored();
+          });
         });
       });
     });
@@ -17993,24 +18140,44 @@
     });
   }
 
-  function scrollToLatestFollowTarget(options = {}) {
-    const behavior = options.behavior === "smooth" ? "smooth" : "auto";
+  function scrollToLatestFollowTarget() {
+    const behavior = "auto";
     const target = getTimelineFollowLatestCard();
-    if (target) {
+    const question = document.getElementById("activeQuestionCard");
+    if (isRenderedTimelineVisualTarget(question)) {
+      updateStickyUserOverlay();
+      const root = getScrollRoot();
+      const source = model?.meta?.historySource;
+      const canUseRunningRow = (source === "claude" || source === "antigravity") &&
+        isRenderedTimelineVisualTarget(runningTurnAnchorEl) && question.nextElementSibling === runningTurnAnchorEl;
+      const end = canUseRunningRow ? runningTurnAnchorEl : question;
+      const stickyInset = stickyUserOverlayEl?.hidden === false
+        ? Math.max(0, stickyUserOverlayEl.getBoundingClientRect().bottom - root.getBoundingClientRect().top) : 0;
+      const startInset = stickyInset + getTimelineStartScrollInset(question);
+      const endInset = getTimelineEndScrollInset(end);
+      if (end.getBoundingClientRect().bottom - question.getBoundingClientRect().top + startInset + endInset <= root.clientHeight) {
+        scrollElementIntoRootView(end, { behavior, block: "end", endInset });
+      } else {
+        scrollElementIntoRootView(question, { behavior, block: "start", startInset });
+      }
+    } else if (target) {
       scrollElementIntoRootView(target, { behavior, block: "end", endInset: getTimelineEndScrollInset(target) });
     } else {
       const root = getScrollRoot();
       root.scrollTo({ top: root.scrollHeight, behavior });
     }
-    if (options.persist === true) {
-      requestAnimationFrame(() => persistCurrentChatOpenPosition({ immediate: true }));
-    }
   }
 
   function getTimelineBoundaryCard(direction) {
     const cards = getRenderedTimelineVisualTargets();
-    if (cards.length === 0) return null;
-    return direction === "bottom" ? cards[cards.length - 1] : cards[0];
+    if (direction !== "bottom") return cards[0] ?? null;
+    const last = cards.at(-1);
+    const question = document.getElementById("activeQuestionCard");
+    if (isRenderedTimelineVisualTarget(question) && timelineEl?.contains(question) &&
+        (!last || (last.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+      return question;
+    }
+    return last ?? null;
   }
 
   function getTimelineFollowLatestCard() {

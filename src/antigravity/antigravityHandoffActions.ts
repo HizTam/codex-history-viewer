@@ -199,7 +199,8 @@ export class AntigravityHandoffActions implements vscode.Disposable {
     const stat = await fs.stat(session.fsPath, { bigint: true }), meta = await tryReadSessionMeta(session.fsPath);
     if (!stat.isFile() || !meta || meta.id !== session.meta.id) throw new AntigravityHandoffInterrupted("stale");
     const dependency = session.source === "codex" ? (await resolveCodexLogicalHistoryPlan(session.fsPath, inventory)).signature
-      : await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath);
+      : await getClaudeAgentDependencyStamp(session.fsPath, session.storage.rootPath,
+        { token, cancellationErrorFactory: () => new AntigravityHandoffInterrupted("cancelled") });
     return createHash("sha256").update(JSON.stringify([String(stat.dev), String(stat.ino), String(stat.birthtimeNs), String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs), dependency])).digest("hex");
   }
 

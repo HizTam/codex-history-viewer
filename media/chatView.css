@@ -4017,6 +4017,35 @@ body.vscode-high-contrast-light .turnQuotaTooltip {
   background: var(--chv-assistant-bg);
 }
 
+.bubble.assistant.questionIsWaiting {
+  border-color: var(--vscode-editorWarning-foreground, currentColor);
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground, currentColor) 12%, var(--chv-assistant-bg));
+}
+
+.questionStatusLabel {
+  color: var(--vscode-editorWarning-foreground, currentColor);
+  font-weight: 600;
+}
+
+#activeQuestionCard {
+  margin-block: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#activeQuestionCard .messageBody + .messageBody {
+  margin-top: 8px;
+}
+
+:is(.vscode-high-contrast, .vscode-high-contrast-light) .bubble.assistant.questionIsWaiting {
+  outline: 1px solid var(--vscode-contrastActiveBorder, currentColor);
+}
+
+@media (forced-colors: active) {
+  .bubble.assistant.questionIsWaiting { outline: 1px solid Highlight; }
+  .questionStatusLabel { color: CanvasText; }
+}
+
 .bubble.developer {
   background: var(--chv-assistant-bg);
   opacity: 0.9;

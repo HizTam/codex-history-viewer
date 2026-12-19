@@ -4,6 +4,7 @@ import { isRecord } from "../storage/sqliteRuntime";
 import type { ChatAntigravityProgressItem, ChatAntigravityTurnFileChanges, ChatAntigravityTurnFileDiff, ChatAttachment, ChatMessageItem, ChatPatchEntry, ChatPatchGroupItem, ChatSessionModel, ChatTimelineItem, ChatToolItem, ChatTurnSummary, ChatUsageItem } from "../chat/chatTypes";
 import type { ChatSessionModelBuildOptions, ChatSessionModelWithActivityEvidence } from "../chat/chatModelBuilder";
 import { createChatSourceActivityEvidence, isLiveActivityFresh, LIVE_RUNNING_STALE_MS } from "../chat/liveActivity";
+import { pendingQuestionExpiry, readPendingQuestionDefinitions, type ChatPendingQuestion } from "../chat/chatPendingQuestion";
 import { t } from "../i18n";
 import { antigravityReader } from "./antigravityReader";
 import { antigravitySessionIdentity, antigravityWorkspacePath } from "./antigravitySessionSummary";
@@ -26,14 +27,39 @@ export interface AntigravityChatProjection extends ChatSessionModelWithActivityE
   readonly digest: string;
   readonly issues: readonly AntigravityIssue[];
   readonly usagePartial: boolean;
+  readonly pendingQuestion?: ChatPendingQuestion;
 }
 interface NativeTurn {
   readonly summary: ChatTurnSummary;
   readonly executionId?: string;
+  readonly inputIndex: number;
   readonly items: ChatTimelineItem[];
   active: boolean;
   latestActivity?: string;
   terminal: boolean;
+}
+
+function findPendingQuestion(
+  data: AntigravitySessionData,
+  turn: NativeTurn | undefined,
+  operations: Map<number, ToolOperation[]>,
+  issues: ReadonlySet<AntigravityIssue>,
+): ChatPendingQuestion | undefined {
+  const last = data.steps.at(-1);
+  if (!turn?.executionId || turn.terminal || !turn.active || !last?.tool || last.type !== 132 || last.status !== 9 ||
+      last.executionId !== turn.executionId || last.tool.name !== "ask_question" || last.generic?.hidden !== false ||
+      last.generic.output || last.issues.some(issue => issue !== "unknownPayload") || issues.has("truncated")) return;
+  const matches = [...operations.values()].flat().filter(({ step, call, result, duplicate }) =>
+    result === last && !duplicate && step.index > turn.inputIndex && step.index < last.index &&
+    step.executionId === turn.executionId && step.status === 3 && !!step.planner &&
+    call.id === last.tool?.id && call.name === "ask_question" && call.argumentsJson === last.tool.argumentsJson);
+  if (matches.length !== 1 || last.tool.argumentsJson.length > 262_144) return;
+  const args = antigravityToolArguments(last.tool);
+  if (!Array.isArray(args?.questions) || args.questions.length > 32 ||
+      !args.questions.every(row => isRecord(row) && Array.isArray(row.options) && row.options.length > 0)) return;
+  const live = readPendingQuestionDefinitions(args.questions.map(row => ({ title: row.question, options: row.options })));
+  const expiresAtMs = pendingQuestionExpiry(last.startedAtIso ?? last.createdAtIso);
+  return live && expiresAtMs !== undefined ? { live: { questions: live, expiresAtMs } } : undefined;
 }
 
 export function antigravityToolArguments(call: AntigravityToolCall): Readonly<Record<string, unknown>> | undefined {
@@ -342,7 +368,7 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
       const summary: ChatTurnSummary = { id: `ag-turn-${nativeKey(step, "turn").slice(0, 32)}`, sequenceNumber: turns.length + 1, status: "incomplete",
         startedAtIso: timestamp, itemCount: 0, messageCount: 0, toolCount: 0, patchGroupCount: 0, patchEntryCount: 0, usageRecordCount: 0,
         inputTokens: 0, outputTokens: 0, totalTokens: 0, systemEventCount: 0 };
-      current = { summary, executionId: step.executionId, items: [], active: false, terminal: false }; turns.push(current);
+      current = { summary, executionId: step.executionId, inputIndex: step.index, items: [], active: false, terminal: false }; turns.push(current);
       if (step.executionId) {
         if (executionTurns.has(step.executionId) || ambiguousExecutions.has(step.executionId)) {
           issues.add("invalidStep"); executionTurns.delete(step.executionId); ambiguousExecutions.add(step.executionId);
@@ -522,7 +548,10 @@ export function projectAntigravityChat(data: AntigravitySessionData, fsPath: str
     turns: showTurns ? turns.map(turn => turn.summary) : undefined,
     activeTurnId: showTurns && turns.at(-1) && !turns.at(-1)!.terminal ? turns.at(-1)!.summary.id : undefined,
     latestTurnId: showTurns ? turns.at(-1)?.summary.id : undefined };
+  const pendingQuestion = options.onPendingQuestion && !coverageLimited && current?.executionId && !reusedExecutions.has(current.executionId)
+    ? findPendingQuestion(data, current, operations, issues) : undefined;
   return { model, activityEvidence: evidence, digest: data.digest, issues: [...issues], usagePartial,
+    ...(pendingQuestion ? { pendingQuestion } : {}),
     incompleteCompletedTurnCount: [...uncertainCompletedTurns].some(turn => !turn.terminal) };
 }
 
@@ -531,5 +560,16 @@ export async function buildAntigravityChatModel(fsPath: string, options: ChatSes
   const locator = antigravityReader.locator(fsPath), data = await antigravityReader.readSession(
     fsPath, options.foregroundAntigravityRead, options.includeAntigravityTurnFileChanges === true, Boolean(options.foregroundAntigravityRead),
   );
-  return projectAntigravityChat(data, fsPath, locator.rootPath, options);
+  const projection = projectAntigravityChat(data, fsPath, locator.rootPath, options);
+  if (projection.pendingQuestion && options.onPendingQuestion) {
+    options.onPendingQuestion(projection.pendingQuestion, async () => {
+      try {
+        const current = await antigravityReader.readSession(fsPath, options.foregroundAntigravityRead, false, true);
+        return current.digest === data.digest;
+      } catch {
+        return false;
+      }
+    });
+  }
+  return projection;
 }

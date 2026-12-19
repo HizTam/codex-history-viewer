@@ -2,7 +2,7 @@
 
 Browse, search, and organize past Codex CLI, Claude Code, and Antigravity sessions. Resume sessions through supported editor extensions or prepared CLI commands.
 
-Version **3.1.0** (2026-12-14).
+Version **3.2.0** (2026-12-19).
 
 ![Codex History Viewer screenshot](media/screenshot.png)
 
@@ -43,7 +43,7 @@ Use it to find past prompts, reuse useful answers, inspect file changes, organiz
 - Experimental opt-in restoration for session tabs, File AI Change History, History Insights, and the dedicated settings page after Reload Window or VS Code restart.
 - Resume eligible past sessions through the official extensions or prepare commands for resuming them with the CLI.
 - Copy session IDs and session file paths from the Session Viewer or tree context menus, and reveal session files in their containing folders.
-- Export and restore original Codex and Claude Code session data, or back up extension-managed metadata for any supported source.
+- Export original Codex and Claude Code session data, sanitized Markdown transcripts, or extension-managed metadata for supported sources.
 - Create handoff files and prompts when moving work to another AI tool, and copy the handoff file path directly.
 
 ## Quick Start
@@ -206,15 +206,13 @@ The extension uses a bundled WebAssembly decoder, with no external decompression
 
 This feature reads histories already compressed by Codex. It does not add a command for compressing existing histories. Turning it off preserves the original files, pins, and annotations.
 
-## Session Data Export and Restore
+## Session Data Export
 
 **Export Sessions** can save a sanitized Markdown transcript or metadata-only JSON for any supported source. For Codex and Claude Code, **Export original session data** includes the provider session files and extension-managed metadata for tags, notes, custom titles, hidden state, pins, and bookmarks for messages and other timeline entries.
 
-Read-only bookmarks displayed from the Claude Code extension are separate from extension-managed metadata and are not included in metadata exports or restored by **Import Sessions**.
+Metadata export includes only bookmarks created in Codex History Viewer.
 
-**Import Sessions** can restore Codex or Claude Code session data and metadata together, or restore only the selected part when that option is available. Metadata-only JSON can also be merged into uniquely matched current sessions, including Antigravity. For Codex sessions, the active or archived storage location is also restored. A confirmation summarizes the planned session-data and metadata changes before anything is written.
-
-Original-data export and import preserve compressed Codex files. If an import overwrites an existing history stored in the other format, the incoming data is converted to the destination's format before replacing it. Markdown export produces a readable transcript from either format.
+Original-data export preserves compressed Codex files. Markdown export produces a readable transcript from either format.
 
 ## Handoff to Other AI
 
@@ -385,13 +383,18 @@ See the [Command Reference](docs/commands.md) for view buttons, context menus, a
 - If the official Codex extension stops reopening a session, try `Developer: Reload Webviews`, then `Developer: Restart Extension Host`, then `Developer: Reload Window`.
 - **Move to Archive** and **Move to Codex History** use the official Codex provider when available. Moving archived sessions back to normal history can fall back to a filesystem move if needed.
 
-## What's New in 3.1.0
+## What's New in 3.2.0
 
-- Collapse and expand Session Viewer messages from their context menu or with a keyboard shortcut. Choose **Manual only** to start each eligible message expanded.
-- Toggle line numbers and word wrap for code blocks, tool details, and terminal output.
-- Wrap individual diff hunks in File AI Change History and share the default with Session Viewer diffs.
-- Improve responsiveness when opening many diffs in the Session Viewer, browsing large file histories, or resizing either view.
-- Keep History and opted-in session tabs up to date while the VS Code window is unfocused.
+> **Important changes to history import and Codex deletion**
+>
+> Session history and session metadata import are paused for all sources. Codex keeps a separate history database, and restoring split history files directly can leave the database and the files out of sync. We have yet to verify a supported way to rebuild the database from restored files. We will reconsider history import when we can verify a restore method that keeps the provider's history consistent.
+>
+> Direct Codex history deletion is paused. We plan to bring back deletion through the official Codex operation in a future release. You can still export histories, use **Move to Archive** and **Move to Codex History** for Codex sessions, and use **Hide Sessions** to hide them in this extension.
+
+- Removed **Promote to Today (Copy)**.
+- Improved the Session Viewer display.
+- Added support for reading agent histories copied by Claude Code session forks.
+- Fixed SQLite cache errors that could interrupt searches.
 
 ## Changelog
 
@@ -399,7 +402,7 @@ See [CHANGELOG](CHANGELOG.md).
 
 ## Security
 
-Use Codex History Viewer v3.0.3 or later. Version 3.1.0 includes the DOMPurify **3.5.1** update introduced in v3.0.3 and uses **Node.js 24.24.0 LTS** for development and builds. The security policy covers the Zstandard and Markdown fixes and the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files. [Security Policy](SECURITY.md)
+Use the latest published version of Codex History Viewer. Development and builds use **Node.js 24.24.0 LTS**. The security policy covers the dependency updates and the safeguards for SQLite caching and Antigravity history reading. Do not install or redistribute v1.2.1 or earlier VSIX files. [Security Policy](SECURITY.md)
 
 ## Privacy
 
@@ -431,8 +434,6 @@ Codex History Viewer is an independent project and is not affiliated with, endor
 
 This extension works with locally stored session and history files created by official tools and extensions. Their file formats and internal behaviors may change without notice, which may affect compatibility.
 
-Archive, restore, delete, import, and other file operations are designed to be conservative, but they may move or modify local files and extension-managed metadata. The author and contributors cannot guarantee recovery of lost or corrupted data.
-
-Please keep backups of important session data.
+Archive, restore, and history deletion can move local files or change extension-managed metadata. Keep backups of important histories.
 
 [![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Support%20this%20project-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/hiztam)

@@ -1,5 +1,5 @@
 Codex History Viewer includes code from the third-party packages listed below.
-This inventory applies to Codex History Viewer 3.1.0. See SECURITY.md for the
+This inventory applies to Codex History Viewer 3.2.0. See SECURITY.md for the
 bundled Markdown, diagram-rendering, and decompression dependency versions.
 
 Package versions are intentionally omitted from this public notice. Resolved npm
@@ -24,7 +24,7 @@ Licenses:
   Doug Lea's dlmalloc within wasi-libc: CC0-1.0 / public domain
 
 The portable runtime is bundled into dist/vendor/zstd.cjs for compressed Codex
-history reading and import format conversion. Build provenance is recorded in
+history reading. Build provenance is recorded in
 scripts/vendor/zstd/provenance.json. Full copyright notices and license texts are
 reproduced in resources/licenses/wasm-zstd.txt.
 

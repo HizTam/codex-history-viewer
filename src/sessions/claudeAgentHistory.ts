@@ -1,9 +1,12 @@
 import * as fs from "node:fs/promises";
+import type { Stats } from "node:fs";
 import * as path from "node:path";
+import type { Readable } from "node:stream";
 import { createSessionReadStream, readJsonlLines } from "../utils/sessionFileReader";
 import { hasClaudeAgentPathShape, isSafeClaudeFile, parseClaudeAgentPath, type ClaudeAgentPath } from "../agents/claudeAgentMetadata";
 import { normalizeCacheKey } from "../utils/fsUtils";
 import type { SessionJsonlReadOptions } from "./codexHistoryBase";
+import { CLAUDE_FORK_UNAVAILABLE, claudeForkFileStamp, observeClaudeAgentFork, readStableClaudeForkFile, type ClaudeForkInputFile } from "./claudeAgentFork";
 
 const MAX_SCAN_BYTES = 64 * 1024 * 1024;
 const MAX_SCAN_RECORDS = 250_000;
@@ -16,12 +19,34 @@ export interface ClaudeAgentHistoryProjection {
   context: string;
   partial: boolean;
   contextTruncated: boolean;
+  readonly snapshot?: { readonly lines: ReadonlyMap<number, string>; readonly lineCount: number };
+}
+
+export class ClaudeForkObservationIncompleteError extends Error {
+  public constructor() {
+    super("Could not verify Claude fork input");
+  }
 }
 
 interface RecordEntry {
   line: number;
   value: Record<string, any>;
+  raw?: string;
 }
+
+interface AgentScan {
+  records: RecordEntry[];
+  partial: boolean;
+  lineCount: number;
+}
+
+interface ForkProjectionInput {
+  readonly parent: ClaudeForkInputFile;
+  readonly owners: ReadonlySet<string>;
+  readonly previousAnchors: ReadonlyMap<string, string>;
+}
+
+type AgentOwnership = (value: Record<string, any>) => boolean;
 
 // Keep only a few bounded projections; transcript bodies never enter this cache.
 const cache = new Map<string, { stamp: string; projection: ClaudeAgentHistoryProjection }>();
@@ -33,7 +58,11 @@ function resolveRoot(fsPath: string, options: SessionJsonlReadOptions): string |
   return options.claudeSessionsRoot ?? indexed?.storage.rootPath;
 }
 
-export async function getClaudeAgentDependencyStamp(fsPath: string, claudeSessionsRoot?: string): Promise<string | undefined> {
+export async function getClaudeAgentDependencyStamp(
+  fsPath: string, claudeSessionsRoot?: string, options: SessionJsonlReadOptions = {},
+): Promise<string | undefined> {
+  const fork = await observeClaudeAgentFork(fsPath, claudeSessionsRoot, options);
+  if (fork) return fork.signature;
   const location = parseClaudeAgentPath(fsPath, claudeSessionsRoot);
   if (!location) return hasClaudeAgentPathShape(fsPath, claudeSessionsRoot) ? "claude-parent:unavailable" : undefined;
   const parent = path.join(location.rootPath, location.project, `${location.ownerSessionId}.jsonl`);
@@ -56,14 +85,76 @@ export async function resolveClaudeAgentHistory(
   const location = parseClaudeAgentPath(fsPath, root);
   // Never treat an ambiguous child path as an unfiltered primary transcript.
   if (!location) return hasClaudeAgentPathShape(fsPath, root) ? incomplete() : undefined;
-  if (!await isSafeClaudeFile(fsPath, location.rootPath)) return incomplete();
-  checkCancelled(options);
-  const stat = await fs.stat(fsPath);
-  const stamp = `${stat.size}:${stat.mtimeMs}`;
   const cacheKey = JSON.stringify([fsPath, location.rootPath]);
-  const cached = cache.get(cacheKey);
-  if (cached?.stamp === stamp) return cached.projection;
-  const scan = await scanRecords(fsPath, options);
+  let stat: Stats;
+  let stamp: string;
+  let scan: AgentScan;
+  try {
+    const safe = await isSafeClaudeFile(fsPath, location.rootPath);
+    checkCancelled(options);
+    if (!safe) {
+      if (options.requireStableClaudeFork) throw new ClaudeForkObservationIncompleteError();
+      return incomplete();
+    }
+    stat = await fs.stat(fsPath);
+    checkCancelled(options);
+    stamp = `${stat.size}:${stat.mtimeMs}`;
+    const cached = cache.get(cacheKey);
+    if (cached?.stamp === stamp) return cached.projection;
+    scan = await scanRecords(fsPath, options);
+  } catch (error) {
+    checkCancelled(options);
+    if (options.requireStableClaudeFork && !(error instanceof ClaudeForkObservationIncompleteError)) {
+      throw new ClaudeForkObservationIncompleteError();
+    }
+    throw error;
+  }
+  const hasForeignCandidates = scan.records.some(({ value }) => value.isSidechain === true &&
+    value.agentId === location.agentId && typeof value.sessionId === "string" &&
+    value.sessionId !== location.ownerSessionId && SAFE_ID.test(value.sessionId));
+  if (root && hasForeignCandidates && !scan.partial) {
+    try {
+      const fork = await observeClaudeAgentFork(fsPath, root, options);
+      if (fork?.signature === CLAUDE_FORK_UNAVAILABLE) throw new ClaudeForkObservationIncompleteError();
+      if (fork?.parent && fork.agent) {
+        const verified = await scanVerifiedRecords({
+          fsPath, size: stat.size, stamp: claudeForkFileStamp(stat),
+        }, root, options, true);
+        if (!verified || verified.partial) throw new ClaudeForkObservationIncompleteError();
+        if (verified.records.some(({ value }) =>
+          value.agentId === location.agentId && value.isSidechain === true && fork.agent!.owners.has(value.sessionId))) {
+          const projection = await projectAgentHistory(verified, location, options, { ...fork.agent, parent: fork.parent });
+          if ((await observeClaudeAgentFork(fsPath, root, options))?.signature === fork.signature) return projection;
+          throw new ClaudeForkObservationIncompleteError();
+        }
+      }
+    } catch (error) {
+      checkCancelled(options);
+      if (options.requireStableClaudeFork) {
+        throw error instanceof ClaudeForkObservationIncompleteError ? error : new ClaudeForkObservationIncompleteError();
+      }
+    }
+  }
+  const projection = await projectAgentHistory(scan, location, options);
+  // A missing proof can become available without a change to the child.
+  if (!hasForeignCandidates && !scan.records.some(({ value }) => value.type === "fork-context-ref")) {
+    cache.delete(cacheKey);
+    cache.set(cacheKey, { stamp, projection });
+    while (cache.size > 4) cache.delete(cache.keys().next().value!);
+  }
+  return projection;
+}
+
+export function* readClaudeAgentSnapshot(snapshot: NonNullable<ClaudeAgentHistoryProjection["snapshot"]>): Iterable<string> {
+  for (let index = 1; index <= snapshot.lineCount; index += 1) yield snapshot.lines.get(index) ?? "";
+}
+
+async function projectAgentHistory(
+  scan: AgentScan, location: ClaudeAgentPath, options: SessionJsonlReadOptions, fork?: ForkProjectionInput,
+): Promise<ClaudeAgentHistoryProjection> {
+  const isOwned: AgentOwnership = value => value.agentId === location.agentId && value.isSidechain === true &&
+    (value.sessionId === undefined || value.sessionId === location.ownerSessionId || fork?.owners.has(value.sessionId) === true) &&
+    typeof value.uuid === "string" && SAFE_ID.test(value.uuid);
   let partial = scan.partial;
   let context = "";
   let contextTruncated = false;
@@ -91,13 +182,13 @@ export async function resolveClaudeAgentHistory(
       byUuid.set(value.uuid, entry);
     }
     if (value.type === "fork-context-ref") { references.push(entry); continue; }
-    if (isOwnedRecord(value, location)) own.push(entry);
+    if (isOwned(value)) own.push(entry);
     else if (value.type === "user" || value.type === "assistant") {
       appendContext(value);
       if (value.isSidechain !== false && !(typeof value.agentId === "string" && value.agentId !== location.agentId)) partial = true;
     }
   }
-  const effective = resolvePreservedParents(byUuid, duplicateUuids, location, options);
+  const effective = resolvePreservedParents(byUuid, duplicateUuids, isOwned, options);
   partial ||= effective.partial;
   const parentIds = new Set(own.map(entry => effective.parents.get(entry.value.uuid)));
   const leafCandidate = own.slice().reverse().find(entry => !parentIds.has(entry.value.uuid) && !(entry.value.type === "system" && entry.value.subtype === "compact_boundary"));
@@ -110,17 +201,18 @@ export async function resolveClaudeAgentHistory(
     const value = current.value;
     if (visited.has(value.uuid) || duplicateUuids.has(value.uuid) || visited.size >= MAX_CHAIN_DEPTH) { partial = true; break; }
     visited.add(value.uuid);
-    if (isOwnedRecord(value, location)) ownLines.add(current.line);
+    if (isOwned(value)) ownLines.add(current.line);
     else if (value.agentId === location.agentId && value.isSidechain !== false) partial = true;
     const parent = effective.parents.get(value.uuid);
     if (parent == null) break;
     if (typeof parent !== "string" || !SAFE_ID.test(parent)) { partial = true; break; }
     current = byUuid.get(parent);
     // A persisted fork reference may provide the missing prefix boundary.
-    if (!current && !references.some(entry => entry.value.parentLastUuid === parent)) partial = true;
+    if (!current && !references.some(({ value: reference }) =>
+      reference.parentLastUuid === parent || fork?.previousAnchors.get(reference.parentLastUuid) === parent)) partial = true;
   }
   if (!leaf) partial = true;
-  partial = recoverParallelRecords(byUuid, duplicateUuids, effective.parents, ownLines, location, options) || partial;
+  partial = recoverParallelRecords(byUuid, duplicateUuids, effective.parents, ownLines, isOwned, options) || partial;
   if (references.length) {
     if (references.length !== 1) partial = true;
     const ref = references.at(-1)!.value;
@@ -128,12 +220,18 @@ export async function resolveClaudeAgentHistory(
       partial = true;
     } else {
       const parentPath = path.join(location.rootPath, location.project, `${location.ownerSessionId}.jsonl`);
-      if (!await isSafeClaudeFile(parentPath, location.rootPath)) partial = true;
+      if (!await isSafeClaudeFile(parentPath, location.rootPath)) {
+        if (fork) throw new ClaudeForkObservationIncompleteError();
+        partial = true;
+      }
       else {
-        const prefix = await scanRecords(parentPath, options).catch(() => {
-          checkCancelled(options);
-          return { records: [] as RecordEntry[], partial: true };
-        });
+        const prefix = fork
+          ? await scanVerifiedRecords(fork.parent, location.rootPath, options, false)
+          : await scanRecords(parentPath, options).catch(() => {
+            checkCancelled(options);
+            return { records: [] as RecordEntry[], partial: true, lineCount: 0 };
+          });
+        if (!prefix) throw new ClaudeForkObservationIncompleteError();
         partial ||= prefix.partial;
         const parents = new Map<string, RecordEntry>();
         for (const entry of prefix.records) {
@@ -158,35 +256,29 @@ export async function resolveClaudeAgentHistory(
       }
     }
   }
-  const projection = { ownLines, context, partial, contextTruncated };
-  // Reference resolution depends on another file; always revalidate it on the next read.
-  if (!references.length) {
-    cache.delete(cacheKey);
-    cache.set(cacheKey, { stamp, projection });
-    while (cache.size > 4) cache.delete(cache.keys().next().value!);
-  }
+  const projection = {
+    ownLines, context, partial, contextTruncated,
+    ...(fork ? { snapshot: {
+      lines: new Map(scan.records.filter(entry => ownLines.has(entry.line)).map(entry => [entry.line, entry.raw!])),
+      lineCount: scan.lineCount,
+    } } : {}),
+  };
   if (partial) options.performanceProbe?.setOutcome("partial");
   return projection;
-}
-
-function isOwnedRecord(value: Record<string, any>, location: ClaudeAgentPath): boolean {
-  return value.agentId === location.agentId && value.isSidechain === true &&
-    (value.sessionId === undefined || value.sessionId === location.ownerSessionId) &&
-    typeof value.uuid === "string" && SAFE_ID.test(value.uuid);
 }
 
 // Restore compacted references in a private graph without altering persisted records.
 function resolvePreservedParents(
   byUuid: ReadonlyMap<string, RecordEntry>,
   duplicateUuids: ReadonlySet<string>,
-  location: ClaudeAgentPath,
+  isOwned: AgentOwnership,
   options: SessionJsonlReadOptions,
 ): { parents: ReadonlyMap<string, unknown>; partial: boolean } {
   const parents = new Map<string, unknown>();
   const children = new Map<string, Set<string>>();
   const boundaries: RecordEntry[] = [];
   const isAuthoritative = (uuid: unknown): uuid is string => typeof uuid === "string" && SAFE_ID.test(uuid) &&
-    !duplicateUuids.has(uuid) && !!byUuid.get(uuid) && isOwnedRecord(byUuid.get(uuid)!.value, location);
+    !duplicateUuids.has(uuid) && !!byUuid.get(uuid) && isOwned(byUuid.get(uuid)!.value);
   for (const [uuid, entry] of byUuid) {
     checkCancelled(options);
     parents.set(uuid, entry.value.parentUuid);
@@ -298,7 +390,7 @@ function recoverParallelRecords(
   duplicateUuids: ReadonlySet<string>,
   parents: ReadonlyMap<string, unknown>,
   ownLines: Set<number>,
-  location: ClaudeAgentPath,
+  isOwned: AgentOwnership,
   options: SessionJsonlReadOptions,
 ): boolean {
   const assistants = new Map<string, RecordEntry>();
@@ -310,7 +402,7 @@ function recoverParallelRecords(
   for (const entry of byUuid.values()) {
     checkCancelled(options);
     const value = entry.value;
-    if (duplicateUuids.has(value.uuid) || !isOwnedRecord(value, location)) continue;
+    if (duplicateUuids.has(value.uuid) || !isOwned(value)) continue;
     if (value.type === "assistant") {
       assistants.set(value.uuid, entry);
       const messageId = value.message?.id;
@@ -368,10 +460,27 @@ function readToolIds(value: Record<string, any>, type: string, key: string): Rea
     typeof block[key] === "string" && SAFE_ID.test(block[key])).map(block => block[key] as string));
 }
 
-async function scanRecords(fsPath: string, options: SessionJsonlReadOptions): Promise<{ records: RecordEntry[]; partial: boolean }> {
-  const records: RecordEntry[] = [];
-  let partial = (await fs.stat(fsPath)).size > MAX_SCAN_BYTES;
+async function scanRecords(fsPath: string, options: SessionJsonlReadOptions): Promise<AgentScan> {
+  const partial = (await fs.stat(fsPath)).size > MAX_SCAN_BYTES;
   const stream = createSessionReadStream(fsPath, { token: options.token, cancellationErrorFactory: options.cancellationErrorFactory, endByteOffset: MAX_SCAN_BYTES });
+  return scanAgentLines(stream, options, partial, false);
+}
+
+async function scanVerifiedRecords(
+  file: ClaudeForkInputFile, root: string, options: SessionJsonlReadOptions, captureRaw: boolean,
+): Promise<AgentScan | undefined> {
+  if (file.size > MAX_SCAN_BYTES) return undefined;
+  return readStableClaudeForkFile(file, root, options, handle => {
+    if (!file.size) return Promise.resolve({ records: [], partial: false, lineCount: 0 });
+    const stream = handle.createReadStream({ encoding: "utf8", end: file.size - 1, autoClose: false });
+    return scanAgentLines(stream, options, false, captureRaw);
+  });
+}
+
+async function scanAgentLines(
+  stream: Readable, options: SessionJsonlReadOptions, partial: boolean, captureRaw: boolean,
+): Promise<AgentScan> {
+  const records: RecordEntry[] = [];
   const lines = readJsonlLines(stream, options);
   let lineIndex = 0;
   try {
@@ -383,7 +492,7 @@ async function scanRecords(fsPath: string, options: SessionJsonlReadOptions): Pr
       try {
         const value: unknown = JSON.parse(line);
         if (!value || typeof value !== "object" || Array.isArray(value)) { partial = true; continue; }
-        records.push({ line: lineIndex, value: value as Record<string, any> });
+        records.push({ line: lineIndex, value: value as Record<string, any>, ...(captureRaw ? { raw: line } : {}) });
       } catch {
         partial = true;
       }
@@ -391,7 +500,7 @@ async function scanRecords(fsPath: string, options: SessionJsonlReadOptions): Pr
   } finally {
     stream.destroy();
   }
-  return { records, partial };
+  return { records, partial, lineCount: lineIndex };
 }
 
 function checkCancelled(options: SessionJsonlReadOptions): void {

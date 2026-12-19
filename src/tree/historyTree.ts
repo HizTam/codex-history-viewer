@@ -24,9 +24,11 @@ import {
   ProjectYearNode,
   TreeNode,
   YearNode,
+  getDateNodeSessions,
   toTreeItemContextValue,
 } from "./treeNodes";
 import type { SessionSourceFilter, SessionSummary } from "../sessions/sessionTypes";
+import { isClaudeDeletionCandidate } from "../sessions/sessionMutationPolicy";
 import {
   archiveLocationFromHistoryDisplayTarget,
   historyDisplayTargetFromArchiveLocation,
@@ -524,7 +526,19 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
   }
 
   private getContextValue(element: TreeNode): string {
-    return this.isStartupElement(element) ? "codexHistoryViewer.startupHistory" : toTreeItemContextValue(element);
+    if (this.isStartupElement(element)) return "codexHistoryViewer.startupHistory";
+    const contextValue = toTreeItemContextValue(element);
+    if (element instanceof YearNode || element instanceof MonthNode || element instanceof DayNode) {
+      const index = this.historyService.getIndex();
+      if (!isSourceInventoryComplete(index.sourceInventoryStates, "claude", this.getConfigSnapshot())) return contextValue;
+      let hasClaude = false;
+      for (const session of getDateNodeSessions(index, element)) {
+        if (!isClaudeDeletionCandidate(session)) return contextValue;
+        hasClaude = true;
+      }
+      if (hasClaude) return `${contextValue}.claudeOnly`;
+    }
+    return contextValue;
   }
 
   public getTreeItem(element: TreeNode): vscode.TreeItem {

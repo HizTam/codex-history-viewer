@@ -3,7 +3,7 @@
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
   "icon": "resources/extension-icon.png",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "publisher": "hiztam",
   "author": "HizTam",
   "license": "MIT",
@@ -491,11 +491,6 @@
         "icon": "$(gear)"
       },
       {
-        "command": "codexHistoryViewer.promoteSession",
-        "title": "%cmd.promoteSession%",
-        "category": "%cmd.category%"
-      },
-      {
         "command": "codexHistoryViewer.restoreArchivedSession",
         "title": "%cmd.restoreArchivedSession%",
         "category": "%cmd.category%",
@@ -805,14 +800,6 @@
       {
         "command": "codexHistoryViewer.ui.en.createHandoffFile",
         "title": "%generated.ui.en.command.createHandoffFile%"
-      },
-      {
-        "command": "codexHistoryViewer.ui.ja.promoteSession",
-        "title": "%generated.ui.ja.command.promoteSession%"
-      },
-      {
-        "command": "codexHistoryViewer.ui.en.promoteSession",
-        "title": "%generated.ui.en.command.promoteSession%"
       },
       {
         "command": "codexHistoryViewer.ui.ja.restoreArchivedSession",
@@ -1349,12 +1336,6 @@
         "icon": "$(export)"
       },
       {
-        "command": "codexHistoryViewer.importSessions",
-        "title": "%cmd.importSessions%",
-        "category": "%cmd.category%",
-        "icon": "$(cloud-upload)"
-      },
-      {
         "command": "codexHistoryViewer.searchRunPreset",
         "title": "%cmd.searchRunPreset%",
         "category": "%cmd.category%",
@@ -1474,16 +1455,6 @@
         "command": "codexHistoryViewer.ui.en.exportSessions",
         "icon": "$(export)",
         "title": "%generated.ui.en.command.exportSessions%"
-      },
-      {
-        "command": "codexHistoryViewer.ui.ja.importSessions",
-        "icon": "$(cloud-upload)",
-        "title": "%generated.ui.ja.command.importSessions%"
-      },
-      {
-        "command": "codexHistoryViewer.ui.en.importSessions",
-        "icon": "$(cloud-upload)",
-        "title": "%generated.ui.en.command.importSessions%"
       },
       {
         "command": "codexHistoryViewer.ui.ja.searchRunPreset",
@@ -2934,14 +2905,6 @@
           "when": "false"
         },
         {
-          "command": "codexHistoryViewer.ui.ja.promoteSession",
-          "when": "false"
-        },
-        {
-          "command": "codexHistoryViewer.ui.en.promoteSession",
-          "when": "false"
-        },
-        {
           "command": "codexHistoryViewer.ui.ja.restoreArchivedSession",
           "when": "false"
         },
@@ -3319,14 +3282,6 @@
         },
         {
           "command": "codexHistoryViewer.ui.en.exportSessions",
-          "when": "false"
-        },
-        {
-          "command": "codexHistoryViewer.ui.ja.importSessions",
-          "when": "false"
-        },
-        {
-          "command": "codexHistoryViewer.ui.en.importSessions",
           "when": "false"
         },
         {
@@ -4682,16 +4637,6 @@
           "group": "navigation@4"
         },
         {
-          "command": "codexHistoryViewer.ui.ja.importSessions",
-          "when": "view == codexHistoryViewer.controlView && (codexHistoryViewer.uiLang == 'ja')",
-          "group": "navigation@2"
-        },
-        {
-          "command": "codexHistoryViewer.ui.en.importSessions",
-          "when": "view == codexHistoryViewer.controlView && (codexHistoryViewer.uiLang != 'ja')",
-          "group": "navigation@2"
-        },
-        {
           "command": "codexHistoryViewer.ui.ja.undoLastAction",
           "when": "view == codexHistoryViewer.controlView && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@3"
@@ -5694,16 +5639,6 @@
           "group": "1_archive@1"
         },
         {
-          "command": "codexHistoryViewer.ui.ja.promoteSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
-          "group": "1_actions"
-        },
-        {
-          "command": "codexHistoryViewer.ui.en.promoteSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
-          "group": "1_actions"
-        },
-        {
           "command": "codexHistoryViewer.ui.ja.pinSession",
           "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
@@ -5745,12 +5680,12 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "2_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "2_actions"
         },
         {
@@ -5775,22 +5710,22 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.deleteSessions",
-          "when": "(viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.claudeOnly$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "2_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.deleteSessions",
-          "when": "(viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.claudeOnly$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "2_actions"
         },
         {
           "command": "codexHistoryViewer.ui.ja.exportSessions",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.claudeOnly)?$/) && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.exportSessions",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.day || viewItem == codexHistoryViewer.month || viewItem == codexHistoryViewer.year) && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.claudeOnly)?$/) && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions"
         },
         {

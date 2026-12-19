@@ -106,29 +106,36 @@ export async function readClaudeAgentMetadata(fsPath: string, rootPath: string):
     } finally {
       await handle.close();
     }
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("metadataShape");
-    const raw = value as Record<string, unknown>;
-    const result: ClaudeAgentMetadata = { ...identity, metadataState: "valid", metadataStamp };
-    for (const key of ["parentAgentId", "toolUseId", "agentType", "description", "name"] as const) {
-      const field = raw[key];
-      if (field === undefined) continue;
-      if (typeof field !== "string" || field.length > (key === "description" ? 4_096 : 256) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(field)) throw new Error("metadataField");
-      if (key === "parentAgentId" && !AGENT_ID.test(field)) throw new Error("metadataParent");
-      result[key] = field.replace(/\s+/gu, " ").trim().slice(0, 256);
-    }
-    if (raw.isFork !== undefined) {
-      if (typeof raw.isFork !== "boolean") throw new Error("metadataFork");
-      result.isFork = raw.isFork;
-    }
-    if (raw.spawnDepth !== undefined) {
-      if (!Number.isSafeInteger(raw.spawnDepth) || (raw.spawnDepth as number) < 0 || (raw.spawnDepth as number) > 1_024) throw new Error("metadataDepth");
-      result.spawnDepth = raw.spawnDepth as number;
-    }
-    return result;
+    return { ...identity, metadataState: "valid", metadataStamp, ...parseClaudeAgentMetadataFields(value) };
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
     return { ...identity, metadataState: missing ? "missing" : "invalid", metadataStamp };
   }
+}
+
+type ClaudeAgentMetadataFields = Pick<ClaudeAgentMetadata,
+  "parentAgentId" | "toolUseId" | "agentType" | "description" | "name" | "isFork" | "spawnDepth">;
+
+export function parseClaudeAgentMetadataFields(value: unknown, preserveToolUseId = false): ClaudeAgentMetadataFields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("metadataShape");
+  const raw = value as Record<string, unknown>;
+  const result: ClaudeAgentMetadataFields = {};
+  for (const key of ["parentAgentId", "toolUseId", "agentType", "description", "name"] as const) {
+    const field = raw[key];
+    if (field === undefined) continue;
+    if (typeof field !== "string" || field.length > (key === "description" ? 4_096 : 256) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(field)) throw new Error("metadataField");
+    if (key === "parentAgentId" && !AGENT_ID.test(field)) throw new Error("metadataParent");
+    result[key] = key === "toolUseId" && preserveToolUseId ? field : field.replace(/\s+/gu, " ").trim().slice(0, 256);
+  }
+  if (raw.isFork !== undefined) {
+    if (typeof raw.isFork !== "boolean") throw new Error("metadataFork");
+    result.isFork = raw.isFork;
+  }
+  if (raw.spawnDepth !== undefined) {
+    if (!Number.isSafeInteger(raw.spawnDepth) || (raw.spawnDepth as number) < 0 || (raw.spawnDepth as number) > 1_024) throw new Error("metadataDepth");
+    result.spawnDepth = raw.spawnDepth as number;
+  }
+  return result;
 }
 
 export function claudeAgentIdentity(metadata: ClaudeAgentPath | ClaudeAgentMetadata): string {

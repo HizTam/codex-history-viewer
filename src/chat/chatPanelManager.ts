@@ -138,6 +138,7 @@ import {
   type LiveSessionObservation,
   type SessionFileFingerprint,
 } from "./liveActivity";
+import type { ChatPendingQuestion } from "./chatPendingQuestion";
 
 type SaveableChatImage = {
   src: string;
@@ -4655,6 +4656,11 @@ export class ChatPanelManager implements vscode.Disposable {
     );
     let model: Awaited<ReturnType<typeof buildChatSessionModel>>;
     let activityEvidence: ChatSourceActivityEvidence | undefined;
+    let pendingQuestion: ChatPendingQuestion | undefined;
+    let verifyNativeQuestion: (() => Promise<boolean>) | undefined;
+    let questionSession: SessionSummary | undefined;
+    let questionSourceGeneration: number | undefined;
+    let questionFileStamp: string | undefined;
     const shouldCollectLiveActivity =
       config.chatTurnTimelineMode === "live" && state.autoRefreshMode !== "off";
     const liveObservationRequestSequence = shouldCollectLiveActivity
@@ -4662,9 +4668,19 @@ export class ChatPanelManager implements vscode.Disposable {
       : undefined;
     try {
       const buildStartedAt = nowMs();
-      const inventory = this.historyService.getIndex().historySources ?? this.historyService.getIndex().sessions;
+      const index = this.historyService.getIndex();
+      const inventory = index.historySources ?? index.sessions;
       const source = inventory.find(session => session.cacheKey === normalizeCacheKey(state.fsPath))?.source
         ?? state.historySource ?? (path.basename(state.fsPath).toLowerCase().startsWith("rollout-") ? "codex" : "claude");
+      const listed = findSessionHistorySource(index, normalizeCacheKey(state.fsPath));
+      if (listed?.source === source && listed.storage.archiveState === "active" &&
+          !state.codexThreadFileOpener && !isCompressedSessionFile(state.fsPath) &&
+          (source !== "codex" || index.byIdentityKey.get(listed.identityKey)?.cacheKey === listed.cacheKey)) {
+        questionSession = listed;
+        questionSourceGeneration = this.historyService.getSourceIndexGeneration(source);
+        if (!native) questionFileStamp = startupFileStamp ?? await readStartupFileStamp(state.fsPath);
+      }
+      // Capture the file version before the plan can freeze a leaf size while resolving its parents.
       const historyPlan = source === "codex"
         ? await withSessionFileOpener(state.codexThreadFileOpener, () => resolveCodexLogicalHistoryPlan(state.fsPath, inventory, {
           verifyLeafHeader: true, exactLeafPath: checkCoreSelection || !!state.codexThreadFileOpener,
@@ -4687,6 +4703,12 @@ export class ChatPanelManager implements vscode.Disposable {
         sessionInventory: inventory,
         ...(historyPlan ? { historyPlan } : {}),
         exactHistoryLeafPath: checkCoreSelection || !!state.codexThreadFileOpener,
+        ...(questionSession && (native || questionFileStamp) ? {
+          onPendingQuestion: (question: ChatPendingQuestion, verify?: () => Promise<boolean>) => {
+            pendingQuestion = question;
+            verifyNativeQuestion = verify;
+          },
+        } : {}),
       } as const;
       if (shouldCollectLiveActivity) {
         const built = await withSessionFileOpener(state.codexThreadFileOpener, () => buildChatSessionModelWithActivityEvidence(state.fsPath, buildOptions));
@@ -4808,6 +4830,27 @@ export class ChatPanelManager implements vscode.Disposable {
       if (!isCurrent()) return false;
       if (!verified) return rejectRead();
     }
+    if (pendingQuestion && questionSession) {
+      const verified = native
+        ? await verifyNativeQuestion?.()
+        : questionFileStamp === await readStartupFileStamp(nextState.fsPath);
+      if (!isCurrent()) return false;
+      const currentIndex = this.historyService.getIndex();
+      const currentSession = findSessionHistorySource(currentIndex, questionSession.cacheKey);
+      if (!verified || !currentSession || currentSession.identityKey !== questionSession.identityKey ||
+          currentSession.storage.archiveState !== "active" || currentSession.fsPath !== questionSession.fsPath ||
+          model.meta.historySource !== questionSession.source || !model.meta.id || model.meta.id !== questionSession.meta.id ||
+          this.historyService.getSourceIndexGeneration(questionSession.source) !== questionSourceGeneration ||
+          sourceInventoryConfigKey(config, questionSession.source) !== sourceInventoryConfigKey(getConfig(), questionSession.source) ||
+          (questionSession.source === "codex" && currentIndex.byIdentityKey.get(questionSession.identityKey)?.cacheKey !== questionSession.cacheKey)) {
+        pendingQuestion = undefined;
+      } else {
+        const now = Date.now();
+        const cards = pendingQuestion.cards?.filter(card => card.expiresAtMs > now);
+        const live = pendingQuestion.live && pendingQuestion.live.expiresAtMs > now ? pendingQuestion.live : undefined;
+        pendingQuestion = cards?.length || live ? { cards, live } : undefined;
+      }
+    }
     if (options?.commitStateTransition && !options.commitStateTransition()) return false;
     if (!isCurrent()) return false;
     if (currentState && normalizeCacheKey(currentState.fsPath) !== normalizeCacheKey(nextState.fsPath)) {
@@ -4914,6 +4957,7 @@ export class ChatPanelManager implements vscode.Disposable {
         ? { reuseCurrentModel: true }
         : { model: sessionDataModel }),
       ...(modelFingerprint ? { modelFingerprint } : {}),
+      ...(pendingQuestion ? { pendingQuestion } : {}),
       revealMessageIndex: fromDisplayedSettingsChange ? undefined : nextState.revealMessageIndex,
       revealTarget: fromDisplayedSettingsChange ? undefined : nextState.revealTarget,
       restoreScrollY: pendingExplicitNavigation ? undefined : options?.restoreScrollY,
