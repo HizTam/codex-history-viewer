@@ -33,7 +33,8 @@ import type { ChatOpenPositionStore } from "../services/chatOpenPositionStore";
 import type { SessionSummary } from "../sessions/sessionTypes";
 import { buildSessionSummary, resolveSessionIdentityKey } from "../sessions/sessionSummary";
 import { normalizeCodexHistoryId, resolveCodexLogicalHistoryPlan } from "../sessions/codexHistoryBase";
-import { areCodexRolloutRevisionsRelated, findSessionHistorySource } from "../sessions/codexRolloutRevisions";
+import { areCodexRolloutRevisionsRelated, findSameSessionHistorySource, findSessionHistorySource,
+  isSameSessionHistoryPath } from "../sessions/codexRolloutRevisions";
 import { createCodexThreadFileOpener, parseCodexThreadLink, prepareCodexThreadNavigation, verifyCodexThreadFiles, type CodexThreadNavigationAccess } from "../sessions/codexHistoryThreadLink";
 import { stableTextSha256 } from "../utils/stableTextHash";
 import { isSessionProtocolContextTitle } from "../sessions/sessionTitleResolver";
@@ -512,6 +513,7 @@ export class ChatPanelManager implements vscode.Disposable {
     initialHistoryReady?: Promise<void>,
     private readonly nativeBookmarkReader?: ClaudeNativeBookmarkReader,
     private readonly antigravityResumeService?: AntigravityResumeService,
+    private readonly isPendingSessionMove?: (fsPath: string) => boolean,
   ) {
     this.extensionUri = extensionUri;
     this.historyService = historyService;
@@ -1658,18 +1660,28 @@ export class ChatPanelManager implements vscode.Disposable {
       this.disposePanel(panel);
       return;
     }
-    await this.initialHistoryReady;
-    const restoredSession = this.historyService.findByFsPath(restored.fsPath);
     const nativeRestore = path.extname(restored.fsPath).toLowerCase() === ".db";
-    const nativeInventoryUnverified = nativeRestore && !this.isNativePathInventoryVerified(restored.fsPath);
-    if ((hasClaudeAgentPathShape(restored.fsPath, getConfig().claudeSessionsRoot) && !restoredSession?.meta.claudeAgent) ||
-        (restored.identityKey && restoredSession?.identityKey !== restored.identityKey && !(nativeInventoryUnverified && !restoredSession))) {
-      await this.handleMissingSession(panel, restored.fsPath);
-      return;
-    }
-    if (!nativeInventoryUnverified && !(await this.ensureSessionFileAvailable(restored.fsPath))) {
-      await this.handleMissingSession(panel, restored.fsPath);
-      return;
+    // The normal registration cleanup is installed only after validation; watch for closure while waiting.
+    let closed = false;
+    const closeDuringRestore = panel.onDidDispose(() => { closed = true; });
+    try {
+      await this.initialHistoryReady;
+      if (closed) return;
+      const restoredSession = this.historyService.findByFsPath(restored.fsPath);
+      const nativeInventoryUnverified = nativeRestore && !this.isNativePathInventoryVerified(restored.fsPath);
+      if ((hasClaudeAgentPathShape(restored.fsPath, getConfig().claudeSessionsRoot) && !restoredSession?.meta.claudeAgent) ||
+          (restored.identityKey && restoredSession?.identityKey !== restored.identityKey && !(nativeInventoryUnverified && !restoredSession))) {
+        await this.handleMissingSession(panel, restored.fsPath);
+        return;
+      }
+      const fileAvailable = nativeInventoryUnverified || await this.ensureSessionFileAvailable(restored.fsPath);
+      if (closed) return;
+      if (!fileAvailable) {
+        await this.handleMissingSession(panel, restored.fsPath);
+        return;
+      }
+    } finally {
+      closeDuringRestore.dispose();
     }
 
     this.retentionByPanel.set(panel, { mode: restored.tabMode, revision: 0 });
@@ -2075,14 +2087,8 @@ export class ChatPanelManager implements vscode.Disposable {
             ? Math.max(0, Math.floor(msg.messageIndex))
             : undefined;
         if (!fsPath || messageIndex === undefined) return;
-        const isCurrentPanelSession = normalizeCacheKey(fsPath) === normalizeCacheKey(state.fsPath);
-        if (!isCurrentPanelSession && !this.historyService.findByFsPath(fsPath)) {
-          return;
-        }
-
         try {
-          await this.openPositionStore.set(fsPath, messageIndex);
-          this.logger?.debug(`chatOpenPosition remember session=${debugSessionName(fsPath)} index=${messageIndex}`);
+          await this.openPositionStore.set(fsPath, messageIndex, this.captureMetadataWriteGuard(panel, state, fsPath));
         } catch {
           this.logger?.debug("chatOpenPosition remember failed");
         }
@@ -2213,7 +2219,12 @@ export class ChatPanelManager implements vscode.Disposable {
           return;
         }
         try {
-          await this.bookmarkStore.toggle(target);
+          const isCurrent = this.captureMetadataWriteGuard(panel, state, target.sessionFsPath);
+          await this.bookmarkStore.toggle(target, () => {
+            const current = this.stateByPanel.get(panel);
+            return !!current && isSameSessionHistoryPath(state.historySource, state.fsPath, current.fsPath) &&
+              this.bookmarkTargetsByPanel.get(panel)?.get(key)?.sessionCacheKey === target.sessionCacheKey && isCurrent();
+          });
         } catch (error) {
           this.logger?.debug(
             formatDebugFields("bookmark toggle failed", {
@@ -4380,6 +4391,25 @@ export class ChatPanelManager implements vscode.Disposable {
     if (!this.historyService.isCurrentIndexForConfig(getConfig())) return undefined;
     const source = findSessionHistorySource(this.historyService.getIndex(), normalizeCacheKey(fsPath));
     return source?.source === "codex" ? source : undefined;
+  }
+
+  private captureMetadataWriteGuard(panel: vscode.WebviewPanel, state: ChatPanelState, fsPath: string): () => boolean {
+    const samePanelPath = normalizeFsPathKey(fsPath) === normalizeFsPathKey(state.fsPath);
+    const startup = samePanelPath ? state.startupSelection : undefined;
+    const index = this.historyService.getIndex();
+    const expected = findSessionHistorySource(index, normalizeCacheKey(fsPath)) ?? startup?.session;
+    if (expected && !isSameSessionHistoryPath(expected.source, expected.fsPath, fsPath)) return () => false;
+    const canUseStartingPanel = samePanelPath && !this.historyService.isCurrentIndexForConfig(getConfig());
+    return () => {
+      if (this.isPendingSessionMove?.(fsPath)) return false;
+      if (expected && findSameSessionHistorySource(this.historyService.getIndex(), expected)) return true;
+      if ((!expected || startup?.session.identityKey === expected.identityKey) && canUseStartingPanel &&
+          this.stateByPanel.get(panel) === state && normalizeFsPathKey(state.fsPath) === normalizeFsPathKey(fsPath) &&
+          !this.historyService.isCurrentIndexForConfig(getConfig()) && startup?.isCurrent?.() !== false) {
+        return startup?.session.source !== "antigravity" || this.isNativePanelScopeCurrent(panel, state);
+      }
+      return false;
+    };
   }
 
   public refreshCodexRolloutNotices(): void {

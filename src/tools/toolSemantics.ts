@@ -12,7 +12,7 @@ const TOOL_KIND_ALIASES: Record<NormalizedToolKind, readonly string[]> = {
   grep: ["grep", "search_file_content", "search_text", "find_in_file"],
   glob: ["glob", "find_files", "search_files", "list_files"],
   webSearch: ["web_search", "search_query", "image_query", "websearch"],
-  webFetch: ["web_fetch", "fetch", "open", "open_url"],
+  webFetch: ["web_fetch", "webfetch", "fetch", "open", "open_url"],
   imageGeneration: ["image_generation", "image_generation_call", "imagegen"],
   sendFile: ["senduserfile"],
   agent: ["agent", "spawn_agent", "send_input", "wait_agent", "resume_agent", "close_agent", "update_plan"],

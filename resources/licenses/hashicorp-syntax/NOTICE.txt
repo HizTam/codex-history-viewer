@@ -1,0 +1,24 @@
+HashiCorp Syntax grammars for HCL and Terraform
+
+Copyright (c) 2020 HashiCorp, Inc.
+Copyright IBM Corp. 2020, 2025
+
+The files in this directory are available under the Mozilla Public License,
+Version 2.0. See LICENSE.txt for the complete license. The preferred source
+form is in source/. The hcl.tmGrammar.json and terraform.tmGrammar.json files
+are the unmodified generated files used to build the Webview bundle. The
+viewer adds Shiki registration names and aliases in its own adapter.
+
+To regenerate the HCL grammar, use the HCL revision below with its builder.
+Its src/_main.yml and src/hcl.yml are supplied as source/_main-hcl.yml and
+source/hcl.yml. To regenerate the Terraform grammar, use the Terraform revision
+below. Its src/_main.yml and src/terraform.yml are supplied as
+source/_main-terraform.yml and source/terraform.yml. Both revisions contain
+the same language-specific hcl.yml and terraform.yml. Restore the original
+names under src/ and follow DEVELOPMENT.md in the respective revision.
+
+Original generated files and corresponding revisions:
+https://github.com/hashicorp/syntax/blob/2ec7cd10c9d6134e836bf85eb0f5aa010512bff4/syntaxes/hcl.tmGrammar.json
+https://github.com/hashicorp/syntax/blob/cc2b4d4fe389f14b8a13937f4e0d7b2811b57588/syntaxes/terraform.tmGrammar.json
+
+The other files in Codex History Viewer retain their respective licenses.

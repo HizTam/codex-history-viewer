@@ -4,6 +4,9 @@ import type { SessionMetadataMutationCoordinator } from "./sessionMetadataMutati
 import { MementoSnapshotCache } from "./mementoSnapshotCache";
 import type { HistoryIndex } from "../sessions/sessionTypes";
 import { resolveCodexRolloutMainline } from "../sessions/codexRolloutRevisions";
+import { isSameSessionAnnotationContent, mergeMovedSessionAnnotations, normalizeSessionAnnotationTags, normalizeTagKey } from "./sessionAnnotationContent";
+
+export { isSameSessionAnnotationContent, normalizeSessionAnnotationTags } from "./sessionAnnotationContent";
 
 export interface SessionAnnotation {
   fsPath: string;
@@ -163,14 +166,13 @@ export class SessionAnnotationStore implements vscode.Disposable {
     if (!oldAnnotation) return false;
 
     const newAnnotation = list.find((x) => x.cacheKey === newKey);
-    const mergedTags = normalizeSessionAnnotationTags([...(newAnnotation?.tags ?? []), ...oldAnnotation.tags]);
-    const mergedNote = normalizeNote(newAnnotation ? newAnnotation.note : oldAnnotation.note);
+    const { tags: mergedTags, note: mergedNote } = mergeMovedSessionAnnotations(oldAnnotation, newAnnotation ?? null)!;
     const next = list.filter((x) => x.cacheKey !== oldKey && x.cacheKey !== newKey);
     if (mergedTags.length > 0 || mergedNote.length > 0) {
       next.push({
         fsPath: newFsPath,
         cacheKey: newKey,
-        tags: mergedTags,
+        tags: [...mergedTags],
         note: mergedNote,
         updatedAt: Date.now(),
       });
@@ -284,45 +286,10 @@ function sanitizeAnnotation(value: unknown): SessionAnnotation | null {
   };
 }
 
-// Keep automatic inheritance and user edits subject to the same tag rules.
-export function normalizeSessionAnnotationTags(values: readonly unknown[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of values) {
-    const s = String(raw ?? "").trim();
-    if (!s) continue;
-    const key = normalizeTagKey(s);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(s);
-    if (out.length >= 12) break;
-  }
-  return out;
-}
-
-function normalizeTagKey(value: string): string {
-  return String(value ?? "").trim().toLowerCase();
-}
-
 function normalizeNote(value: unknown): string {
   const s = String(value ?? "").trim();
   if (!s) return "";
   return s.length > 500 ? s.slice(0, 500) : s;
-}
-
-// Compare normalized content without treating timestamps or paths as edits.
-export function isSameSessionAnnotationContent(
-  current: SessionAnnotation | null | undefined,
-  nextTags: readonly string[],
-  nextNote: string,
-): boolean {
-  if (!current) return nextTags.length === 0 && nextNote.length === 0;
-  if (current.note !== nextNote) return false;
-  if (current.tags.length !== nextTags.length) return false;
-  for (let i = 0; i < current.tags.length; i += 1) {
-    if (normalizeTagKey(current.tags[i] ?? "") !== normalizeTagKey(nextTags[i] ?? "")) return false;
-  }
-  return true;
 }
 
 function compactAnnotations(values: readonly SessionAnnotation[]): SessionAnnotation[] {

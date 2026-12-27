@@ -193,7 +193,7 @@ export function publishBundleAtomically(outfile, contents, beforeCommit, fileSys
   if (failure) throw failure;
 }
 
-export function rendererDependencyGuardPlugin(root, outfile) {
+export function rendererDependencyGuardPlugin(root, outfile, verifyRedistribution) {
   if (typeof root !== "string" || !path.isAbsolute(root) || !path.isAbsolute(outfile)
     || key(outfile) !== key(path.join(root, "media/chatViewShiki.bundle.js"))) fail("The renderer guard requires the expected project bundle output.");
   const entry = path.join(root, "scripts/chatViewShiki.entry.js");
@@ -226,6 +226,7 @@ export function rendererDependencyGuardPlugin(root, outfile) {
           };
           unchanged();
           const contents = validateRendererBundle(result, validation, outfile);
+          verifyRedistribution?.(root, result.metafile);
           publishBundleAtomically(outfile, contents, unchanged);
         } catch (error) {
           return { errors: [{ text: error.message }] };

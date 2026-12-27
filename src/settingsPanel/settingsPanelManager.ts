@@ -81,7 +81,7 @@ const MAINTENANCE_COMMANDS: ReadonlyMap<SettingsMaintenanceActionId, string> = n
   ["clearSearchHistory", "codexHistoryViewer.searchClearHistory"],
   ["cleanupMissingPins", "codexHistoryViewer.cleanupMissingPins"],
   ["cleanupHandoffs", "codexHistoryViewer.cleanupHandoffs"],
-  ["emptyTrash", "codexHistoryViewer.emptyTrash"]
+  ["deleteLegacyData", "codexHistoryViewer.deleteLegacyData"]
 ]);
 
 const MAINTENANCE_ACTION_IDS = new Set<SettingsMaintenanceActionId>([
@@ -97,7 +97,7 @@ const MAINTENANCE_ACTION_IDS = new Set<SettingsMaintenanceActionId>([
   "clearSearchHistory",
   "cleanupMissingPins",
   "cleanupHandoffs",
-  "emptyTrash",
+  "deleteLegacyData",
   "openNativeSettings"
 ]);
 
@@ -173,6 +173,7 @@ export class SettingsPanelManager implements vscode.Disposable {
   private operationQueue: Promise<void> = Promise.resolve();
   private operationActive = false;
   private snapshotRequestedDuringOperation = false;
+  private legacyCleanupProbe?: Promise<LegacyStorageCleanupPlan>;
   private sqliteCacheAvailability?: SqliteCacheRuntimeAvailability;
   private sqliteCacheAvailabilityCheck?: vscode.CancellationTokenSource;
   private disposed = false;
@@ -241,6 +242,10 @@ export class SettingsPanelManager implements vscode.Disposable {
       this.buildPanelOptions()
     );
     this.initializePanel(panel);
+  }
+
+  public refreshLegacyCleanup(): void {
+    this.scheduleSnapshot();
   }
 
   private restoreSerializedPanel(panel: vscode.WebviewPanel): void {
@@ -1342,10 +1347,9 @@ export class SettingsPanelManager implements vscode.Disposable {
     if (!this.isCurrentPanelGeneration(generation)) {
       return;
     }
-    await this.postMessage(
-      { type: "updateRejected", requestId, message, snapshot: this.buildSnapshot() },
-      generation
-    );
+    const legacy = await this.inspectLegacyCleanup(generation);
+    if (!legacy) return;
+    await this.postMessage({ type: "updateRejected", requestId, message, snapshot: this.buildSnapshot(legacy) }, generation);
   }
 
   private async postActionFailed(
@@ -1419,9 +1423,28 @@ export class SettingsPanelManager implements vscode.Disposable {
     if (allowDuringOperation) {
       this.snapshotRequestedDuringOperation = false;
     }
-    const snapshot = this.buildSnapshot();
+    const generation = expectedGeneration ?? this.panelGeneration;
+    const legacy = await this.inspectLegacyCleanup(generation);
+    if (!legacy || !this.panel) return;
+    if (this.operationActive && !allowDuringOperation) {
+      this.snapshotRequestedDuringOperation = true;
+      return;
+    }
+    const snapshot = this.buildSnapshot(legacy);
     this.panel.title = snapshot.title;
-    await this.postMessage({ type: "snapshot", snapshot }, expectedGeneration);
+    await this.postMessage({ type: "snapshot", snapshot }, generation);
+  }
+
+  private async inspectLegacyCleanup(generation: number): Promise<LegacyStorageCleanupPlan | undefined> {
+    let probe = planLegacyStorageCleanup(this.context.globalStorageUri);
+    this.legacyCleanupProbe = probe;
+    while (this.isCurrentPanelGeneration(generation)) {
+      const plan = await probe;
+      if (!this.isCurrentPanelGeneration(generation)) return undefined;
+      if (probe === this.legacyCleanupProbe) return plan;
+      probe = this.legacyCleanupProbe;
+    }
+    return undefined;
   }
 
   private async postMessage(
@@ -1447,7 +1470,7 @@ export class SettingsPanelManager implements vscode.Disposable {
     return Boolean(this.panel) && generation === this.panelGeneration && !this.disposed;
   }
 
-  private buildSnapshot(): SettingsPanelSnapshot {
+  private buildSnapshot(legacy: LegacyStorageCleanupPlan): SettingsPanelSnapshot {
     this.rebuildFolderTargets();
     const targets = this.getTargetModels();
     if (!targets.some((target) => target.id === this.activeTargetId)) {
@@ -1535,7 +1558,7 @@ export class SettingsPanelManager implements vscode.Disposable {
       targets,
       pages,
       settings,
-      maintenanceCards: this.buildMaintenanceCards(),
+      maintenanceCards: this.buildMaintenanceCards(legacy),
       remoteCodex: this.remoteCodex.model(),
       about: this.buildAboutModel(),
       labels: {
@@ -1572,7 +1595,7 @@ export class SettingsPanelManager implements vscode.Disposable {
     };
   }
 
-  private buildMaintenanceCards(): SettingsMaintenanceCardModel[] {
+  private buildMaintenanceCards(legacy?: LegacyStorageCleanupPlan): SettingsMaintenanceCardModel[] {
     const action = (
       id: SettingsMaintenanceActionId,
       tone: "normal" | "warning" | "danger" = "normal"
@@ -1628,11 +1651,12 @@ export class SettingsPanelManager implements vscode.Disposable {
       {
         id: "cleanup",
         title: t("settingsPanel.maintenance.card.cleanup"),
+        description: legacy?.unverified ? t("legacyCleanup.unavailable") : undefined,
         actions: [
           action("clearSearchHistory"),
           action("cleanupMissingPins"),
           action("cleanupHandoffs", "warning"),
-          action("emptyTrash", "danger")
+          ...(legacy?.entries.length ? [action("deleteLegacyData", "danger")] : [])
         ]
       },
       {
@@ -2152,3 +2176,4 @@ function escapeHtml(value: string): string {
 }
 import { localeDisplayName } from "../localization/localeCatalog";
 import { getLocaleState } from "../i18n";
+import { planLegacyStorageCleanup, type LegacyStorageCleanupPlan } from "../services/storageMaintenanceService";

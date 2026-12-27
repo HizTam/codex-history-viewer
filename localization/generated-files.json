@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "files": {
-    "l10n/bundle.l10n.ja.json": "4204e95426bf342120475fd39cd05f4f5fd0a602c179bf398310a62b667cfe50",
-    "package.nls.ja.json": "61f14b7eca582524c1e51e68755aaf99d541195be94ebba40b3970dbc1a73ec5",
-    "l10n/bundle.l10n.json": "3838523f08f0afca76e55e84041eb8c2d34a6c949f4c9a62aa722e48288c8e5a",
-    "package.nls.en.json": "d4335c53e6f3652a45f0d17509936af40cd8b9a8af3050900e60b42345b1dc4b",
-    "package.nls.json": "d4335c53e6f3652a45f0d17509936af40cd8b9a8af3050900e60b42345b1dc4b",
-    "src/generated/localeCatalog.ts": "01911d610b3a87e888a79e6d223ad8e4d65fe81276b542f6d2e1ae10bae8a514",
-    "src/generated/defaultRuntimeMessages.ts": "b22aef03ccf486d88b95b544d37f2d545705225faea851c8a68b86a79027f983",
+    "l10n/bundle.l10n.ja.json": "528e7e3dc74e6b96a082498c848fb95101560c0e8ca4bd20c1b6f3ef9c8e7339",
+    "package.nls.ja.json": "beba7ed513c015d783aa9a25e238ebad1dafb49ed40d532cf33043c33ab74732",
+    "l10n/bundle.l10n.json": "0e25b7e85201b5e3af9fb15c6d906e49d8b9889c046be85bb2d8ddfdc96ce7bf",
+    "package.nls.en.json": "f5874189a6f1d7029f4c709c420247b9868c146b04850728f47fbca5e4656044",
+    "package.nls.json": "f5874189a6f1d7029f4c709c420247b9868c146b04850728f47fbca5e4656044",
+    "src/generated/localeCatalog.ts": "cfe99490bac309cf1fe22a23a98ee46190b78c65b7c88249be0202494fcc80fa",
+    "src/generated/defaultRuntimeMessages.ts": "996faca212b0b068a9de5d9e5637de8a38d4bf13de6e666e2ff896be9f7c4ed9",
     "src/generated/uiCommandAliases.ts": "31641daf7b0cc713e0f9158a1ac5a7d315e71858bc9ee4709274a4c782e2520e",
     "src/generated/webviewI18n.ts": "d7abfde4273a7419621a484441037e1dcf26f50f0029f57a5dc473a49ab46080",
-    "media/generated/localization.js": "f3a1d877d9b6d9ec386bc4adb23681d2c96509d5747fd428c45eaa500ff562d4"
+    "media/generated/localization.js": "66631dc31f6253345b6fc2082f2630487353d44ab5331bc027ececdb731c3ea3"
   },
-  "packageHash": "efb70dea0f8ec127b5807d3989e098e0df9f7aa4094b8172b9a6934e6c46fed3"
+  "packageHash": "1479e9649b94521d051a84ffcc8613622c9020be9e61460dd8f586bb3c4ac385"
 }

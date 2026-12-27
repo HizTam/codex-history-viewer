@@ -25,7 +25,7 @@ import {
   type SearchHistoryEntry,
 } from "../services/searchHistoryStore";
 import { resolveDateTimeSettings } from "../utils/dateTimeSettings";
-import { normalizeCacheKey, normalizeProjectKey, pathExists } from "../utils/fsUtils";
+import { normalizeCacheKey, normalizeFsPathKey, normalizeProjectKey, pathExists } from "../utils/fsUtils";
 import {
   FILE_CHANGE_HISTORY_PAGE_SIZE,
   type FileChangeHistoryCandidate,
@@ -39,7 +39,7 @@ import { FileChangeHistoryService } from "./fileChangeHistoryService";
 import { prioritizeFileChangeHistoryOrigin, sanitizeFileChangeHistoryOrigin } from "./fileChangeHistoryNavigation";
 import { isSourceInventoryComplete, sourceInventoryConfigKey } from "../sessions/sourceInventory";
 import { captureAntigravitySourceScope, isAntigravitySourceScopeCurrent, type AntigravitySourceScope } from "../antigravity/antigravitySessionScope";
-import { resolveCodexRolloutMainline } from "../sessions/codexRolloutRevisions";
+import { findSameSessionHistorySource, isSameSessionHistoryPath, resolveCodexRolloutMainline } from "../sessions/codexRolloutRevisions";
 import type { SessionSummary } from "../sessions/sessionTypes";
 
 type StaleReason = "association" | "indexToolContent" | "sources";
@@ -126,6 +126,7 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
     searchHistoryStore: SearchHistoryStore,
     logger?: DebugLogger,
     initialHistoryReady: Promise<unknown> = Promise.resolve(),
+    private readonly isPendingSessionMove?: (fsPath: string) => boolean,
   ) {
     this.extensionUri = extensionUri;
     this.historyService = historyService;
@@ -233,6 +234,7 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
   }
 
   private async sendBookmarkState(panel: vscode.WebviewPanel): Promise<void> {
+    if (!this.stateByPanel.has(panel)) return;
     const targets = this.bookmarkTargetsByPanel.get(panel);
     if (!targets || targets.size === 0) {
       await postLocalizedMessage(panel.webview, "fileHistory", { type: "bookmarkState", keys: [] });
@@ -350,6 +352,9 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
     this.panelsByKey.set(key, panel);
     panel.onDidDispose(() => {
       this.cancelLoads(panel, true);
+      this.stateByPanel.delete(panel);
+      this.bookmarkTargetsByPanel.delete(panel);
+      this.readyByPanel.delete(panel);
       if (this.panelsByKey.get(key) === panel) {
         this.panelsByKey.delete(key);
       }
@@ -776,12 +781,24 @@ export class FileChangeHistoryPanelManager implements vscode.Disposable {
       case "toggleBookmark": {
         const key = typeof msg?.key === "string" ? msg.key.trim() : "";
         const target = key ? this.bookmarkTargetsByPanel.get(panel)?.get(key) : undefined;
-        if (!target) {
+        const state = this.stateByPanel.get(panel);
+        const candidate = target && state?.candidates.find(({ session }) => session.cacheKey === target.sessionCacheKey &&
+          isSameSessionHistoryPath(session.source, session.fsPath, target.sessionFsPath));
+        if (!target || !state || !candidate) {
           await this.sendBookmarkState(panel);
           return;
         }
         try {
-          await this.bookmarkStore.toggle(target);
+          const panelKey = buildPanelKey(state.target);
+          await this.bookmarkStore.toggle(target, () => {
+            const current = this.stateByPanel.get(panel);
+            return !!current && !current.sourceInvalidated && buildPanelKey(current.target) === panelKey &&
+              this.bookmarkTargetsByPanel.get(panel)?.get(key)?.sessionCacheKey === target.sessionCacheKey &&
+              current.candidates.some(({ session }) => session.identityKey === candidate.session.identityKey &&
+                session.source === candidate.session.source && isSameSessionHistoryPath(session.source, session.fsPath, target.sessionFsPath)) &&
+              !this.isPendingSessionMove?.(target.sessionFsPath) &&
+              !!findSameSessionHistorySource(this.historyService.getIndex(), candidate.session);
+          });
         } catch (error) {
           this.logger?.debug(
             formatDebugFields("bookmark toggle failed", {

@@ -134,7 +134,6 @@ export const SETTINGS_DEFINITIONS: readonly SettingsDefinition[] = [
   definition("ui.language", "general", "general.display", "select", "application", "auto", {
     options: [option("ui.language", "auto"), ...SUPPORTED_LOCALES.map((locale) => ({ value: locale, labelKey: "", locale }))]
   }),
-  definition("delete.useTrash", "general", "general.safety", "switch", "application", true),
   definition("cache.sqlite.enabled", "general", "general.cache", "switch", "application", false, {
     applyTiming: "windowReload"
   }),

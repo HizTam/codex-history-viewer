@@ -82,7 +82,7 @@ export type SettingsMaintenanceActionId =
   | "clearSearchHistory"
   | "cleanupMissingPins"
   | "cleanupHandoffs"
-  | "emptyTrash"
+  | "deleteLegacyData"
   | "openNativeSettings";
 
 export type SettingsMaintenanceActionTone = "normal" | "warning" | "danger";

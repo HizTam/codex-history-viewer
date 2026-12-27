@@ -42,12 +42,14 @@ export function isAntigravitySourceScopeEnvironmentCurrent(scope: AntigravitySou
 
 export function isAntigravitySourceScopeCurrent(scope: AntigravitySourceScope, config: CodexHistoryViewerConfig, index: AntigravityScopeIndex): boolean {
   if (!isAntigravitySourceScopeEnvironmentCurrent(scope, config, index)) return false;
-  return scope.targets.every(target => {
-    const current = index.byCacheKey.get(normalizeCacheKey(target.fsPath));
-    return current?.source === "antigravity" && current.identityKey === target.identityKey && current.meta.id === target.id
-      && normalizeFsPathKey(current.storage.rootPath) === normalizeFsPathKey(target.rootPath)
-      && normalizeCacheKey(current.fsPath) === normalizeCacheKey(target.fsPath);
-  });
+  return scope.targets.every(target => isAntigravitySourceScopeTargetCurrent(target, index));
+}
+
+export function isAntigravitySourceScopeTargetCurrent(target: AntigravitySourceScope["targets"][number], index: AntigravityScopeIndex): boolean {
+  const current = index.byCacheKey.get(normalizeCacheKey(target.fsPath));
+  return current?.source === "antigravity" && current.identityKey === target.identityKey && current.meta.id === target.id
+    && normalizeFsPathKey(current.storage.rootPath) === normalizeFsPathKey(target.rootPath)
+    && normalizeCacheKey(current.fsPath) === normalizeCacheKey(target.fsPath);
 }
 
 export function hasAntigravitySessionPermission(config: CodexHistoryViewerConfig, index: AntigravityScopeIndex, session: SessionSummary | undefined): session is SessionSummary {

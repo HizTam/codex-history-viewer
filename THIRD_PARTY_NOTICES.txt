@@ -1,12 +1,21 @@
 Codex History Viewer includes code from the third-party packages listed below.
-This inventory applies to Codex History Viewer 3.2.0. See SECURITY.md for the
-bundled Markdown, diagram-rendering, and decompression dependency versions.
+See SECURITY.md for the versions and uses of the bundled runtime dependencies.
 
 Package versions are intentionally omitted from this public notice. Resolved npm
 package versions are recorded in package-lock.json. Embedded components are also
 identified from upstream distributions and their source and license records.
 Identical MIT license text is reproduced once; later MIT sections refer to that
 text while retaining their package-specific copyright notices.
+
+Additional notices included with the VSIX:
+  resources/licenses/webview-npm.txt: package-specific license and copyright
+    texts for the JavaScript renderer and markdown-it browser distribution.
+  resources/licenses/shiki-textmate.txt: upstream language grammars and themes,
+    their original notices, and notices from earlier sources of those files.
+  resources/licenses/hashicorp-syntax/NOTICE.txt: HCL and Terraform grammars,
+    their MPL-2.0 license, and the Source Code Form included in that directory.
+  resources/licenses/katex-ofl-1.1.txt: fonts, portions of the math artwork,
+    copyright and reserved font names, and the full SIL Open Font License.
 
 ===============================================================================
 Portable Zstandard runtime
@@ -52,6 +61,7 @@ Packages:
   hachure-fill
   iconv-lite
   import-meta-resolve
+  jison and jison-lex (generated Mermaid parsing and lexing code)
   js-yaml (patched package bundled in place of Mermaid's embedded copy)
   khroma
   langium (embedded in @mermaid-js/parser)
@@ -60,6 +70,7 @@ Packages:
   marked
   package-manager-detector
   path-data-parser
+  path-browserify (embedded in @mermaid-js/parser)
   points-on-curve
   points-on-path
   roughjs
@@ -74,6 +85,7 @@ Packages:
   vscode-languageserver-textdocument (embedded in @mermaid-js/parser)
   vscode-languageserver-types (embedded in @mermaid-js/parser)
   vscode-uri (embedded in @mermaid-js/parser)
+  regenerator-runtime and Framer.js (embedded code with preserved bundle notices)
 Sources:
   https://github.com/mermaid-js/mermaid
   The package repositories identified by each package's package.json metadata.
@@ -108,7 +120,14 @@ Copyright notices:
   Copyright (c) 2011-2015 Vitaly Puzrin
   Copyright (c) 2019-present Fabio Spampinato, Andrew Maney
   Copyright 2021-2022 TypeFox GmbH
+  Copyright 2021 TypeFox GmbH
   Copyright 2022 TypeFox GmbH
+  Copyright 2023 TypeFox GmbH
+  Copyright 2024 TypeFox GmbH
+  Copyright 2025 Y. Daveluy
+  Copyright (c) TypeFox, Microsoft and others. All rights reserved.
+  Copyright (c) 2009-2014 Zachary Carter
+  Copyright (c) 2013 James Halliday
   Copyright (c) 2019 iVis@Bilkent
   Copyright OpenJS Foundation and other contributors
   Copyright Jeremy Ashkenas, DocumentCloud and Investigative Reporters &
@@ -160,6 +179,11 @@ License: MIT (full text in the first MIT section above)
 
 Copyright (c) 2013-2020 Khan Academy and other contributors
 
+This MIT license applies to KaTeX's renderer code. The bundled font files
+and the portions of the stretchy math glyph artwork marked by KaTeX as OFL
+are included under the SIL Open Font License, Version 1.1. Their attribution,
+reserved font names and license are in resources/licenses/katex-ofl-1.1.txt.
+
 ===============================================================================
 D3 and ISC-licensed runtime components
 ===============================================================================
@@ -200,6 +224,9 @@ Packages:
 License: ISC
 
 Copyright 2010-2026 Mike Bostock
+Copyright 2010-2022 Mike Bostock
+Copyright 2010-2023 Mike Bostock
+Copyright 2010-2024 Mike Bostock
 Copyright 2012-2023 Mike Bostock
 Copyright 2013-2021 Mike Bostock
 Copyright 2015-2022 Mike Bostock
@@ -569,6 +596,12 @@ Copyright (c) 2021 Pine Wu
 Copyright (c) 2023 Anthony Fu <https://github.com/antfu>
 Copyright (c) Microsoft Corporation
 
+The bundled data retains its own licenses. The included upstream TextMate
+grammar and theme notices are in resources/licenses/shiki-textmate.txt.
+The HCL and Terraform Source Code Form and license are shipped in
+resources/licenses/hashicorp-syntax. The source/ subdirectory holds the
+editable upstream YAML. The two generated JSON files are the bundle inputs.
+
 ===============================================================================
 ansi-sequence-parser (embedded in @shikijs/core)
 Source: https://github.com/blake-mealey/ansi-sequence-parser
@@ -684,12 +717,15 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ===============================================================================
 entities
-Source: https://github.com/fb55/entities
+Sources: https://github.com/fb55/entities and https://github.com/mathiasbynens/he
 License: BSD-2-Clause
 ===============================================================================
 
 Copyright (c) Felix Böhm
 All rights reserved.
+
+The browser build contains character reference handling derived from he.
+The Mathias Bynens copyright and MIT permission notice also apply there.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:

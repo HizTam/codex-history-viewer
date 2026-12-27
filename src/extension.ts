@@ -4,17 +4,25 @@ import { isClaudeProgressId } from "./chat/claudeProgress";
 import { isClaudeTranscriptNoticeId } from "./chat/claudeTranscriptNotice";
 import { isAntigravityProgressId } from "./antigravity/antigravityIdentity";
 import { antigravityReader } from "./antigravity/antigravityReader";
+import {
+  captureAntigravitySourceScope,
+  hasAntigravitySessionPermission,
+  isAntigravitySourceScopeCurrent,
+  isAntigravitySourceScopeEnvironmentCurrent,
+  isAntigravitySourceScopeTargetCurrent,
+} from "./antigravity/antigravitySessionScope";
 import { isClaudeQueuedInputId } from "./chat/claudeQueuedInput";
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { isSourceInventoryComplete } from "./sessions/sourceInventory";
 import { exportSessionMetadata } from "./ui/sessionMetadataTransfer";
+import { showExportFormatDialog } from "./ui/exportFormatDialog";
 import { AntigravityHandoffActions } from "./antigravity/antigravityHandoffActions";
 import * as vscode from "vscode";
 import { SqliteCacheStore } from "./storage/sqliteCacheStore";
 import { getExtensionVersion } from "./extensionVersion";
 import { resolveHistoryStartupState, resolvePinnedStartupState, type ProjectDisplayMode } from "./types/viewStartupState";
-import { isCompressedSessionFile } from "./utils/sessionFileReader";
+import { isCompressedSessionFile, resolveSessionFilePath, uncompressedSessionPath } from "./utils/sessionFileReader";
 import { resolveUiLanguage, t } from "./i18n";
 import { getConfig, type CodexHistoryViewerConfig } from "./settings";
 import {
@@ -41,12 +49,15 @@ import { TranscriptDocumentLinkProvider } from "./transcript/transcriptDocumentL
 import { renderResumeContext } from "./transcript/resumeRenderer";
 import {
   archiveSessionToArchived,
-  moveSessionFileNoOverwrite,
+  OfficialUnarchiveError,
+  captureOfficialUnarchiveExecutable,
+  captureOfficialUnarchiveSource,
   restoreArchivedSessionToActive,
 } from "./services/restoreArchivedSessionService";
-import { cleanupDeletedSessionUndoBackups, deleteSessionsWithConfirmation } from "./services/deleteService";
+import { deleteSessionsViaOfficialProvider } from "./services/officialSessionDeletion";
 import { PinStore, type PinEntry } from "./services/pinStore";
-import { BookmarkStore, type BookmarkEntry } from "./services/bookmarkStore";
+import { PinStateMemento } from "./services/pinStateMemento";
+import { BookmarkStore } from "./services/bookmarkStore";
 import { ClaudeNativeBookmarkReader, resolveClaudeNativeBookmarkDirectory } from "./services/claudeNativeBookmarkReader";
 import {
   type HistorySearchIndexSnapshot,
@@ -67,6 +78,7 @@ import {
 import { exportMaskedTranscripts, exportSessions } from "./services/importExportService";
 import { type SearchPreset, SearchPresetStore } from "./services/searchPresetStore";
 import { SessionAnnotationStore } from "./services/sessionAnnotationStore";
+import { isSameSessionAnnotationContent, type SessionAnnotationContent } from "./services/sessionAnnotationContent";
 import { HiddenSessionStore, type HiddenSessionEntry } from "./services/hiddenSessionStore";
 import { SessionMetadataMutationCoordinator } from "./services/sessionMetadataMutationCoordinator";
 import { createSessionMetadataBackup } from "./services/sessionMetadataBackupService";
@@ -75,6 +87,7 @@ import {
   isCustomTitleTooLong,
   normalizeCustomTitle,
   SessionTitleOverrideStore,
+  TITLE_OVERRIDE_KEY,
 } from "./services/sessionTitleOverrideStore";
 import {
   getMaxProjectAliasLength,
@@ -93,13 +106,13 @@ import { AutoRefreshService } from "./services/autoRefreshService";
 import { ChatOpenPositionStore } from "./services/chatOpenPositionStore";
 import { SessionReferenceRelocator } from "./services/sessionReferenceRelocator";
 import { formatDebugFields, safeDebugBasename, sanitizeDebugError } from "./services/debugLogUtils";
-import { type UndoCleanupReason, type UndoPostRefreshMode, UndoService } from "./services/undoService";
+import { type MetadataRestoreLocation, type MetadataRestoreScope, type UndoAction, type UndoCleanupReason, type UndoPostRefreshMode, UndoService } from "./services/undoService";
 import { OutputChannelLogger } from "./services/logger";
 import {
   type StorageStats,
   collectStorageStats,
-  emptyTrashAndCleanupLegacy,
-  listLegacyFiles,
+  cleanupLegacyStorage,
+  planLegacyStorageCleanup,
 } from "./services/storageMaintenanceService";
 import {
   type HandoffResult,
@@ -127,6 +140,7 @@ import {
   type SessionPageSearchSeed,
   YearNode,
   isSessionNode,
+  getDateNodeSessions,
   sanitizeSessionSearchMatch,
 } from "./tree/treeNodes";
 import {
@@ -185,8 +199,9 @@ import {
 } from "./utils/dateTimeSettings";
 import { safeDisplayPath } from "./utils/textUtils";
 import { formatBytesForUi } from "./utils/formatBytes";
-import { normalizeCacheKey, normalizeProjectKey, pathExists } from "./utils/fsUtils";
-import { findSessionHistorySource } from "./sessions/codexRolloutRevisions";
+import { normalizeCacheKey, normalizeFsPathKey, normalizeProjectKey } from "./utils/fsUtils";
+import { findSameSessionHistorySource, findSessionHistorySource } from "./sessions/codexRolloutRevisions";
+import { isOfficialDeletionCandidate } from "./sessions/sessionMutationPolicy";
 import { MementoTransactionError, updateMementoTransaction } from "./storage/mementoTransaction";
 import { CodexAgentRunsService } from "./agents/codexAgentRunsService";
 import { SessionIconResolver } from "./ui/sessionIconResolver";
@@ -424,26 +439,32 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     );
   };
   const metadataMutationCoordinator = new SessionMetadataMutationCoordinator();
-  const pinStore = new PinStore(context.globalState, metadataMutationCoordinator);
-  const bookmarkStore = new BookmarkStore(context.globalState, metadataMutationCoordinator);
+  type PendingSessionMove = { readonly oldFsPath: string; readonly newFsPath: string; readonly identityKey: string };
+  const pendingSessionMoves = new Map<string, PendingSessionMove>();
+  const isPendingSessionMove = (fsPath: string): boolean => pendingSessionMoves.has(normalizeCacheKey(fsPath));
+  const globalState = new PinStateMemento(context.globalState, () => logger.debug("Could not repair session metadata in VS Code storage."));
+  const pinStore = new PinStore(globalState, metadataMutationCoordinator);
+  const bookmarkStore = new BookmarkStore(globalState, metadataMutationCoordinator);
   const nativeBookmarkDirectory = resolveClaudeNativeBookmarkDirectory(context.globalStorageUri);
-  const annotationStore = new SessionAnnotationStore(context.globalState, metadataMutationCoordinator);
-  const hiddenSessionStore = new HiddenSessionStore(context.globalState, metadataMutationCoordinator);
-  const titleOverrideStore = new SessionTitleOverrideStore(context.globalState, metadataMutationCoordinator);
-  const projectAliasStore = new ProjectAliasStore(context.globalState);
-  const projectAssociationStore = new ProjectAssociationStore(context.globalState);
-  const searchPresetStore = new SearchPresetStore(context.globalState);
+  const annotationStore = new SessionAnnotationStore(globalState, metadataMutationCoordinator);
+  const hiddenSessionStore = new HiddenSessionStore(globalState, metadataMutationCoordinator);
+  const titleOverrideStore = new SessionTitleOverrideStore(globalState, metadataMutationCoordinator,
+    () => globalState.hasConfirmedVersion(TITLE_OVERRIDE_KEY));
+  const projectAliasStore = new ProjectAliasStore(globalState);
+  const projectAssociationStore = new ProjectAssociationStore(globalState);
+  const searchPresetStore = new SearchPresetStore(globalState);
   const searchHistoryStore = new SearchHistoryStore(context.workspaceState);
   void searchHistoryStore.discardLegacyHistory().catch((error) => {
     logger.debug(`searchHistory legacy discard failed error=${sanitizeDebugError(error)}`);
   });
-  const chatOpenPositionStore = new ChatOpenPositionStore(context.globalState, metadataMutationCoordinator);
+  const chatOpenPositionStore = new ChatOpenPositionStore(globalState, metadataMutationCoordinator);
   const rolloutMetadataInheritance = new CodexRolloutMetadataInheritance(
-    context.globalState, annotationStore, bookmarkStore, chatOpenPositionStore, metadataMutationCoordinator, logger,
+    globalState, annotationStore, bookmarkStore, chatOpenPositionStore, metadataMutationCoordinator, logger,
   );
   let rolloutInheritanceFailureShown = false;
-  const resumeMethodStore = new ResumeMethodStore(context.globalState);
-  const mermaidPreferenceStore = new MermaidPreferenceStore(context.globalState);
+  let sessionReferenceReconciliationPending = false;
+  const resumeMethodStore = new ResumeMethodStore(globalState);
+  const mermaidPreferenceStore = new MermaidPreferenceStore(globalState);
   const sessionReferenceRelocator = new SessionReferenceRelocator(
     annotationStore,
     bookmarkStore,
@@ -520,6 +541,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       ? new ClaudeNativeBookmarkReader(nativeBookmarkDirectory)
       : undefined,
     antigravityResumeService,
+    isPendingSessionMove,
   );
   const fileChangeHistoryService = new FileChangeHistoryService(projectAssociationStore);
   const fileChangeHistoryPanels = new FileChangeHistoryPanelManager(
@@ -533,6 +555,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     searchHistoryStore,
     logger,
     initialAuthoritativeHistoryRefreshSettled.promise,
+    isPendingSessionMove,
   );
   const settingsPanel = new SettingsPanelManager(context, sqliteCache);
   chatPanels.setSearchHistoryPeerRefresh(() => fileChangeHistoryPanels.refreshSearchHistoryCandidates());
@@ -565,8 +588,12 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     handoffCount: 0,
     handoffBytes: 0,
   };
-  const refreshStorageStats = async (): Promise<void> => {
-    storageStats = await collectStorageStats(context.globalStorageUri);
+  let storageStatsRequest = 0;
+  const refreshStorageStats = async (): Promise<StorageStats> => {
+    const request = ++storageStatsRequest;
+    const snapshot = await collectStorageStats(context.globalStorageUri);
+    if (request === storageStatsRequest) storageStats = snapshot;
+    return snapshot;
   };
   let lastSearchRequest: SearchRequest | null = sanitizeSearchRequest(context.workspaceState.get(LAST_SEARCH_REQUEST_KEY));
   let lastPublishedSearch: { queryInput: string; scope: HistoryFilterStateV3 } | undefined;
@@ -583,6 +610,30 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   const undoService = new UndoService((canUndo) => {
     void vscode.commands.executeCommand("setContext", "codexHistoryViewer.canUndo", canUndo);
   });
+  const relocateSessionReferences = (oldFsPath: string, newFsPath: string, movedIdentityKey?: string) => {
+    const oldKey = normalizeCacheKey(oldFsPath), newKey = normalizeCacheKey(newFsPath);
+    if (movedIdentityKey && oldKey !== newKey) {
+      // The old tree row may remain visible until the next complete history refresh.
+      for (const [key, move] of pendingSessionMoves) {
+        if (move.identityKey === movedIdentityKey && normalizeCacheKey(move.newFsPath) === oldKey) {
+          pendingSessionMoves.set(key, { ...move, newFsPath });
+        }
+      }
+      pendingSessionMoves.set(oldKey, { oldFsPath, newFsPath, identityKey: movedIdentityKey });
+    }
+    return metadataMutationCoordinator.runExclusive(async () => {
+      const knownMove = pendingSessionMoves.get(oldKey);
+      if (oldKey === newKey || (!movedIdentityKey && knownMove && normalizeCacheKey(knownMove.newFsPath) === newKey)) {
+        // Pin reconciliation can observe an official move that already rebased the Undo snapshots.
+        return sessionReferenceRelocator.relocate(oldFsPath, newFsPath);
+      }
+      const source = annotationStore.get(oldFsPath);
+      const destination = annotationStore.get(newFsPath);
+      const result = await sessionReferenceRelocator.relocate(oldFsPath, newFsPath);
+      undoService.relocateMetadataRestorePath(oldFsPath, newFsPath, { source, destination, failed: !!source && !result.annotations });
+      return result;
+    });
+  };
   void vscode.commands.executeCommand("setContext", "codexHistoryViewer.canUndo", false);
   void vscode.commands.executeCommand("setContext", "codexHistoryViewer.hasSearchResults", false);
   void vscode.commands.executeCommand("setContext", "codexHistoryViewer.historyTagFiltered", false);
@@ -1341,14 +1392,16 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     return dedupeFsPaths(fsPaths);
   };
 
-  const collectSessionsFromTargets = (targets: readonly unknown[]): SessionSummary[] => {
+  const collectSessionsFromTargets = (targets: readonly unknown[], visibleDateGroups = false): SessionSummary[] => {
     const byKey = new Map<string, SessionSummary>();
     const push = (session: SessionSummary): void => {
-      if (!matchesArchiveLocationFilter(session, resolveEffectiveArchiveLocationFilter())) return;
       byKey.set(normalizeCacheKey(session.fsPath), session);
     };
-    const pushMany = (sessions: readonly SessionSummary[]): void => {
-      for (const session of sessions) push(session);
+    const pushMany = (sessions: Iterable<SessionSummary>): void => {
+      const locationFilter = resolveEffectiveArchiveLocationFilter();
+      for (const session of sessions) {
+        if (matchesArchiveLocationFilter(session, locationFilter)) push(session);
+      }
     };
 
     const index = historyService.getIndex();
@@ -1357,27 +1410,23 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         push(t.session);
         continue;
       }
-      if (t instanceof DayNode) {
-        const sessions = index.byY.get(t.year)?.get(t.month)?.get(t.day) ?? [];
-        pushMany(sessions);
-        continue;
-      }
-      if (t instanceof MonthNode) {
-        const days = index.byY.get(t.year)?.get(t.month);
-        if (!days) continue;
-        for (const [, sessions] of days) pushMany(sessions);
-        continue;
-      }
-      if (t instanceof YearNode) {
-        const months = index.byY.get(t.year);
-        if (!months) continue;
-        for (const [, days] of months) {
-          for (const [, sessions] of days) pushMany(sessions);
-        }
+      if (t instanceof DayNode || t instanceof MonthNode || t instanceof YearNode) {
+        if (visibleDateGroups) historyProvider.getVisibleDateGroupSessions(index, t).forEach(push);
+        else pushMany(getDateNodeSessions(index, t));
       }
     }
     return Array.from(byKey.values());
   };
+
+  const findCurrentMetadataSession = (requested: SessionSummary): SessionSummary | undefined =>
+    isPendingSessionMove(requested.fsPath) ? undefined : findSameSessionHistorySource(historyService.getIndex(), requested);
+
+  const pinCurrentSessions = (sessions: readonly SessionSummary[], scope?: MetadataRestoreScope) => metadataMutationCoordinator.runExclusive(async () => {
+    const current = sessions.map(findCurrentMetadataSession).filter((session): session is SessionSummary => session !== undefined);
+    const result = await pinStore.pinSessions(current);
+    if (scope) undoService.captureMetadataRestoreSnapshots(scope, result.added);
+    return { ...result, skipped: result.skipped + sessions.length - current.length };
+  });
 
   const buildUriList = (fsPaths: readonly string[]): string => {
     // CRLF is recommended as the separator for text/uri-list.
@@ -1527,7 +1576,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       const sessions = Array.from(byKey.values());
       if (sessions.length === 0) return;
 
-      const { pinned, skipped } = await pinStore.pinSessions(sessions);
+      const { pinned, skipped } = await pinCurrentSessions(sessions);
       refreshViews();
 
       if (pinned === 1 && skipped === 0) {
@@ -2754,7 +2803,11 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     }
 
     if (!isSessionNode(candidate)) return undefined;
-    return resolveUniqueSessionByFsPath(candidate.session.fsPath);
+    const session = resolveUniqueSessionByFsPath(candidate.session.fsPath);
+    if (session?.source === "antigravity" &&
+        (session.identityKey !== candidate.session.identityKey ||
+          !hasAntigravitySessionPermission(getConfig(), historyService.getIndex(), session))) return undefined;
+    return session;
   };
 
   const resolveSingleCliResumeTarget = (elementOrArgs?: unknown): CliResumeTargetResolution => {
@@ -3602,10 +3655,29 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     chatPanels.refreshCodexAgentRuns();
   };
 
+  const isPendingMoveAbsent = async (move: PendingSessionMove, index: HistoryIndex): Promise<boolean> => {
+    const roots = index.sourceInventoryStates.codex.allowedRoots;
+    const original = uncompressedSessionPath(move.oldFsPath), destination = uncompressedSessionPath(move.newFsPath);
+    if (!roots.some(root => isPathInsideRoot(original, root)) || !roots.some(root => isPathInsideRoot(destination, root)) ||
+        (index.historySources ?? index.sessions).some(session => session.source === "codex" && session.identityKey === move.identityKey)) {
+      return false;
+    }
+    const missing = await Promise.all([original, `${original}.zst`, destination, `${destination}.zst`].map(async fsPath => {
+      try {
+        await fs.lstat(fsPath);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT";
+      }
+    }));
+    return missing.every(Boolean);
+  };
+
   const finalizeAdoptedHistoryIndex = async (
     config: CodexHistoryViewerConfig,
     activationGeneration: number,
-    options: { refreshStorage: boolean; refreshResult?: HistoryRefreshResult },
+    options: { refreshStorage: boolean; refreshResult?: HistoryRefreshResult; deferSessionReferenceReconciliation?: boolean;
+      scannedSessionMoves?: ReadonlyMap<string, PendingSessionMove> },
   ): Promise<number> => {
     if (options.refreshResult && !options.refreshResult.coreInventoryComplete) return activationGeneration;
     const indexGenerationBeforeAgentFinalization = historyService.getIndexGeneration();
@@ -3639,17 +3711,23 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     historyInsightsPanels.refreshCodexRolloutMainlines();
     fileChangeHistoryPanels.refreshCodexRolloutMainlines();
     const inheritanceIndex = historyService.getIndex();
-    const inheritedMetadata = await rolloutMetadataInheritance.reconcile(inheritanceIndex, () =>
-      historyService.getIndex() === inheritanceIndex && historyService.isCurrentIndexForConfig(config));
-    if (inheritedMetadata.failed && !rolloutInheritanceFailureShown) {
+    const inheritedMetadata = options.deferSessionReferenceReconciliation ? undefined :
+      await rolloutMetadataInheritance.reconcile(inheritanceIndex, () =>
+        historyService.getIndex() === inheritanceIndex && historyService.isCurrentIndexForConfig(config));
+    if (inheritedMetadata?.failed && !rolloutInheritanceFailureShown) {
       rolloutInheritanceFailureShown = true;
       void vscode.window.showErrorMessage(t("app.codexRolloutInheritanceFailed"));
-    } else if (!inheritedMetadata.pending) {
+    } else if (inheritedMetadata && !inheritedMetadata.pending) {
       rolloutInheritanceFailureShown = false;
     }
     if (!historyService.isCurrentIndexForConfig(config)) return activationGeneration;
-    const sessionStateChanged = !options.refreshResult ||
-      inheritedMetadata.changed ||
+    const reconcileDeferred = !options.deferSessionReferenceReconciliation && sessionReferenceReconciliationPending &&
+      options.refreshResult?.inventoryComplete !== false;
+    const scannedSessionMoves = options.scannedSessionMoves;
+    const reconcileMoves = !!scannedSessionMoves?.size && options.refreshResult?.coreInventoryComplete === true &&
+      isSourceInventoryComplete(options.refreshResult.sourceInventoryStates, "codex", config);
+    const sessionStateChanged = !options.refreshResult || reconcileDeferred || reconcileMoves ||
+      inheritedMetadata?.changed ||
       options.refreshResult.presentationChanged ||
       options.refreshResult.inventoryChanged ||
       historyService.getIndexGeneration() !== indexGenerationBeforeAgentFinalization;
@@ -3657,14 +3735,34 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       lastHistoryRefreshAt = Date.now();
       return activationGeneration;
     }
-    const reconciledPins = await pinStore.reconcile(historyService.getIndex());
-    for (const move of reconciledPins.moves) {
-      await sessionReferenceRelocator.relocate(move.oldFsPath, move.newFsPath);
+    if (!options.deferSessionReferenceReconciliation) {
+      await metadataMutationCoordinator.runExclusive(async () => {
+        const index = historyService.getIndex();
+        const reconciledPins = await pinStore.reconcile(index);
+        for (const move of reconciledPins.moves) {
+          await relocateSessionReferences(move.oldFsPath, move.newFsPath);
+        }
+        if (reconcileMoves && scannedSessionMoves && index === historyService.getIndex() &&
+            historyService.isCurrentIndexForConfig(config)) {
+          const pinKeys = new Set(pinStore.getAll().map(pin => pin.cacheKey));
+          for (const [key, move] of scannedSessionMoves) {
+            if (pendingSessionMoves.get(key) !== move) continue;
+            const settled = !pinKeys.has(key) || !!findSessionHistorySource(index, key) || await isPendingMoveAbsent(move, index);
+            if (settled && pendingSessionMoves.get(key) === move && index === historyService.getIndex() &&
+                hasSameHistoryIndexConfig(config, getConfig()) && historyService.isCurrentIndexForConfig(config)) {
+              pendingSessionMoves.delete(key);
+            }
+          }
+        }
+      });
+      await hiddenSessionStore.reconcile(historyService.getIndex());
+      if (!historyService.isCurrentIndexForConfig(config)) return activationGeneration;
+      await chatPanels.closeMissingPanels();
+      if (!historyService.isCurrentIndexForConfig(config)) return activationGeneration;
+      if (reconcileDeferred && !inheritedMetadata?.pending && !inheritedMetadata?.failed) {
+        sessionReferenceReconciliationPending = false;
+      }
     }
-    await hiddenSessionStore.reconcile(historyService.getIndex());
-    if (!historyService.isCurrentIndexForConfig(config)) return activationGeneration;
-    await chatPanels.closeMissingPanels();
-    if (!historyService.isCurrentIndexForConfig(config)) return activationGeneration;
     chatPanels.refreshCodexRolloutNotices();
     if (getConfig().branchNavigationEnabled) {
       chatPanels.refreshBranchNavigation();
@@ -3718,6 +3816,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       };
     }
     let refreshResult: HistoryRefreshResult;
+    const scannedSessionMoves = new Map(pendingSessionMoves);
     try {
       refreshResult = await historyService.refresh({
         forceRebuildCache,
@@ -3732,7 +3831,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     const completedActivationGeneration = await finalizeAdoptedHistoryIndex(
       latestConfig,
       agentRunsActivationGeneration,
-      { refreshStorage: true, refreshResult },
+      { refreshStorage: true, refreshResult, scannedSessionMoves },
     );
     const completedRefreshResult = historyService.getIndexGeneration() === indexGenerationBeforeFinalization ||
         refreshResult.presentationChanged
@@ -4135,15 +4234,100 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     undo: () => Promise<void>,
     cleanup?: (reason: UndoCleanupReason) => Promise<void> | void,
     options?: { postUndoRefresh?: UndoPostRefreshMode },
-  ): void => {
-    undoService.push({ label, undo, cleanup, postUndoRefresh: options?.postUndoRefresh });
+  ): UndoAction => {
+    const action = { label, undo, cleanup, postUndoRefresh: options?.postUndoRefresh };
+    undoService.push(action);
+    return action;
   };
 
-  const offerUndo = (message: string): void => {
+  const metadataPathsStillTracked = (scope: MetadataRestoreScope, fsPath: string): boolean =>
+    !scope.removedKeys.has(normalizeCacheKey(fsPath));
+  type MetadataRestoreTarget<T> = { entry: T; location: MetadataRestoreLocation };
+  const pushMetadataRestoreUndo = <T extends { fsPath: string }>(
+    scope: MetadataRestoreScope,
+    label: string,
+    entries: readonly T[],
+    restore: (current: MetadataRestoreTarget<T>[]) => Promise<number | void>,
+    afterRestore?: () => Promise<void> | void,
+    postUndoRefresh?: UndoPostRefreshMode,
+  ): UndoAction | undefined => {
+    const release = undoService.keepMetadataRestoreScope(scope, entries.map(entry => normalizeCacheKey(entry.fsPath)));
+    if (!release) return undefined;
+    const action: UndoAction = {
+      label,
+      metadataScope: scope,
+      cleanup: release,
+      postUndoRefresh,
+      async undo() {
+        try {
+          const count = await metadataMutationCoordinator.runExclusive(async () => {
+            const current = entries.flatMap(entry => {
+              const location = undoService.resolveMetadataRestoreLocation(scope, entry.fsPath);
+              return location ? [{ entry, location }] : [];
+            });
+            if (current.length === 0) return 0;
+            return (await restore(current)) ?? current.length;
+          });
+          if (count === 0) return null;
+          await afterRestore?.();
+          if (count < entries.length) return t("undo.label.metadataPartial", count, entries.length);
+        } finally {
+          release();
+        }
+      },
+    };
+    undoService.push(action);
+    return action;
+  };
+
+  const undoLastAction = async (expected?: UndoAction): Promise<void> => {
+    const action = await undoService.undoLast(expected);
+    if (!action) {
+      if (expected) {
+        void vscode.window.showInformationMessage(t("undo.offerExpired"));
+      } else if (undoService.isBlockedByPermanentDeletion()) {
+        void vscode.window.showInformationMessage(t("undo.permanentDeletion"));
+      } else {
+        void vscode.window.showInformationMessage(t("undo.none"));
+      }
+      return;
+    }
+    if (action.postUndoRefresh !== "none") {
+      await refreshHistoryIndex(false);
+      refreshViews({ clearSearch: true, reloadProjectAssociations: true });
+    }
+    void vscode.window.showInformationMessage(t("undo.done", action.label));
+  };
+
+  const restorePins = async (targets: MetadataRestoreTarget<PinEntry>[]): Promise<number> => {
+    const index = historyService.getIndex();
+    const existing = new Map(pinStore.getAll().map(pin => [pin.cacheKey, pin]));
+    const restored = new Set<string>();
+    const pending: PinEntry[] = [];
+    for (const { entry, location } of targets) {
+      if (restored.has(location.cacheKey)) continue;
+      const moved = entry.fsPath !== location.fsPath;
+      const current = moved ? findSessionHistorySource(index, location.cacheKey) : undefined;
+      if (current && ((entry.identityKey && entry.identityKey !== current.identityKey) ||
+        (entry.source && entry.source !== current.source))) continue;
+      const pinned = existing.get(location.cacheKey);
+      if (pinned && ((entry.identityKey && pinned.identityKey && entry.identityKey !== pinned.identityKey) ||
+        (entry.source && pinned.source && entry.source !== pinned.source))) continue;
+      if (!pinned) {
+        pending.push(moved ? { ...entry, fsPath: current?.fsPath ?? location.fsPath, cacheKey: location.cacheKey,
+          archiveState: current?.storage.archiveState, rootKind: current?.storage.rootKind } : entry);
+      }
+      restored.add(location.cacheKey);
+    }
+    if (pending.length > 0) await pinStore.restore(pending);
+    return restored.size;
+  };
+
+  const offerUndo = (message: string, expected: UndoAction): void => {
     const undoChoice = t("undo.action");
     void vscode.window.showInformationMessage(message, undoChoice).then(async (picked) => {
       if (picked !== undoChoice) return;
-      await vscode.commands.executeCommand("codexHistoryViewer.undoLastAction");
+      await undoLastAction(expected);
     });
   };
 
@@ -4167,43 +4351,89 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     return collectSessionsFromTargets(resolveTargets(element));
   };
 
-  type AnnotationSnapshot = Map<string, { tags: string[]; note: string } | null>;
-
-  const snapshotAnnotations = (sessions: readonly SessionSummary[]): AnnotationSnapshot => {
-    const snapshot: AnnotationSnapshot = new Map();
-    for (const s of sessions) {
-      const key = normalizeCacheKey(s.fsPath);
-      const ann = annotationStore.get(s.fsPath);
-      snapshot.set(key, ann ? { tags: [...ann.tags], note: ann.note } : null);
-    }
-    return snapshot;
+  const annotationContentAt = (fsPath: string): SessionAnnotationContent | null => {
+    const annotation = annotationStore.get(fsPath);
+    return annotation && { tags: annotation.tags, note: annotation.note };
   };
 
-  const restoreAnnotations = async (
+  type AnnotationRestoreEntry = { fsPath: string; session?: Pick<SessionSummary, "source" | "identityKey"> };
+  const restoreAnnotations = async (targets: readonly MetadataRestoreTarget<AnnotationRestoreEntry>[]): Promise<number> => {
+    const available: MetadataRestoreTarget<AnnotationRestoreEntry>[] = [];
+    const unavailablePaths: string[] = [];
+    for (const target of targets) {
+      const { entry, location: { fsPath, cacheKey, annotation } } = target;
+      if (!annotation || annotation.unavailable) continue;
+      if (entry.session) {
+        if (!(await resolveSessionFilePath(fsPath).catch(() => undefined))) {
+          unavailablePaths.push(fsPath);
+          continue;
+        }
+        const index = historyService.getIndex();
+        if (isPendingSessionMove(fsPath) || (findSessionHistorySource(index, cacheKey) &&
+            !findSameSessionHistorySource(index, { ...entry.session, fsPath }))) continue;
+      }
+      available.push(target);
+    }
+    // A full-store write would republish an annotation awaiting another window's deletion cleanup.
+    if (unavailablePaths.some(fsPath => annotationContentAt(fsPath) !== null)) return 0;
+
+    const restored = new Set<string>();
+    for (const { entry, location } of available) {
+      const { annotation, fsPath, cacheKey } = location;
+      if (!annotation || restored.has(cacheKey)) continue;
+      if (entry.session || annotation.moved) {
+        const current = annotationContentAt(fsPath);
+        if (isSameSessionAnnotationContent(current, annotation.before?.tags ?? [], annotation.before?.note ?? "")) {
+          restored.add(cacheKey);
+          continue;
+        }
+        if (!isSameSessionAnnotationContent(current, annotation.after?.tags ?? [], annotation.after?.note ?? "")) continue;
+      }
+      if (annotation.before) await annotationStore.set(fsPath, annotation.before);
+      else await annotationStore.remove(fsPath);
+      restored.add(cacheKey);
+    }
+    if (restored.size > 0) refreshViews();
+    return restored.size;
+  };
+
+  const mutateCurrentAnnotations = (
+    scope: MetadataRestoreScope,
     sessions: readonly SessionSummary[],
-    snapshot: AnnotationSnapshot,
-  ): Promise<void> => {
-    for (const s of sessions) {
-      const before = snapshot.get(normalizeCacheKey(s.fsPath)) ?? null;
-      if (!before) await annotationStore.remove(s.fsPath);
-      else await annotationStore.set(s.fsPath, { tags: before.tags, note: before.note });
-    }
-    refreshViews();
-  };
+    mutate: (current: readonly SessionSummary[]) => Promise<unknown>,
+  ) => metadataMutationCoordinator.runExclusive(async () => {
+    const current = sessions.map(findCurrentMetadataSession).filter((session): session is SessionSummary =>
+      session !== undefined && metadataPathsStillTracked(scope, session.fsPath));
+    const previous = new Map(current.map(session => [session.cacheKey, annotationContentAt(session.fsPath)]));
+    if (current.length) await mutate(current);
+    const changed = current.flatMap(session => {
+      const before = previous.get(session.cacheKey) ?? null;
+      const after = annotationContentAt(session.fsPath);
+      if (isSameSessionAnnotationContent(before, after?.tags ?? [], after?.note ?? "")) return [];
+      const { fsPath, source, identityKey } = session;
+      return [{ fsPath, session: { source, identityKey }, annotation: { before, after } }];
+    });
+    undoService.captureMetadataRestoreSnapshots(scope, changed);
+    return changed;
+  });
 
-  const isSameAnnotationValue = (
-    current: { tags: readonly string[]; note: string } | null,
-    nextTags: readonly string[],
-    nextNote: string,
-  ): boolean => {
-    if (!current) return nextTags.length === 0 && nextNote.length === 0;
-    if (current.note !== nextNote) return false;
-    if (current.tags.length !== nextTags.length) return false;
-    for (let i = 0; i < current.tags.length; i += 1) {
-      if (String(current.tags[i] ?? "").toLowerCase() !== String(nextTags[i] ?? "").toLowerCase()) return false;
-    }
-    return true;
-  };
+  const changeGlobalAnnotationTags = (
+    scope: MetadataRestoreScope,
+    updateTags: (tags: readonly string[]) => string[],
+  ) =>
+    metadataMutationCoordinator.runExclusive(async () => {
+      const changed: Array<{ fsPath: string; annotation: { before: SessionAnnotationContent; after: SessionAnnotationContent | null } }> = [];
+      for (const annotation of annotationStore.getAll()) {
+        if (!metadataPathsStillTracked(scope, annotation.fsPath)) continue;
+        const tags = updateTags(annotation.tags);
+        if (isSameSessionAnnotationContent(annotation, tags, annotation.note)) continue;
+        await annotationStore.set(annotation.fsPath, { tags, note: annotation.note });
+        const before = { tags: annotation.tags, note: annotation.note };
+        changed.push({ fsPath: annotation.fsPath, annotation: { before, after: annotationContentAt(annotation.fsPath) } });
+      }
+      undoService.captureMetadataRestoreSnapshots(scope, changed);
+      return changed;
+    });
 
   const refreshAfterTitleOverrideChange = async (): Promise<void> => {
     await refreshHistoryIndex(false);
@@ -4662,18 +4892,8 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     getHistoryDisplayTargetLabel(scope.displayTarget),
   ].filter(Boolean).join(" · ");
 
-  const pushRestoreArchivedUndo = (pairs: Array<{ archivedFsPath: string; activeFsPath: string }>): void => {
-    if (pairs.length === 0) return;
-    const label = pairs.length === 1 ? t("undo.label.restoreArchived") : t("undo.label.restoreArchivedMulti", pairs.length);
-    pushUndoAction(label, async () => {
-      for (const pair of pairs) {
-        if (!(await pathExists(pair.activeFsPath))) continue;
-        await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(pair.archivedFsPath)));
-        await moveSessionFileNoOverwrite(pair.activeFsPath, pair.archivedFsPath);
-        await sessionReferenceRelocator.relocate(pair.activeFsPath, pair.archivedFsPath);
-      }
-    });
-  };
+  let codexSessionMoveInProgress = false;
+  let deleteSessionsInProgress = false;
 
   const restoreArchivedSessions = async (
     sessions: readonly SessionSummary[],
@@ -4686,6 +4906,36 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       void vscode.window.showInformationMessage(t("app.restoreArchivedUnsupported"));
       return { success: false };
     }
+    const latestConfig = getConfig();
+    const isCurrent = (): boolean => vscode.workspace.isTrusted && latestConfig.enableCodexSource &&
+      latestConfig.enableCodexArchivedSessions && hasSameHistoryIndexConfig(latestConfig, getConfig());
+    const isSelectedSessionCurrent = (session: SessionSummary): boolean => {
+      const index = historyService.getIndex();
+      const live = findSessionHistorySource(index, session.cacheKey);
+      return isCurrent() && live?.identityKey === session.identityKey && live.source === "codex" &&
+        isSourceInventoryComplete(index.sourceInventoryStates, "codex", latestConfig) &&
+        live.storage.archiveState === "archived" && live.meta.id === session.meta.id &&
+        normalizeFsPathKey(live.fsPath) === normalizeFsPathKey(session.fsPath) &&
+        normalizeFsPathKey(live.storage.rootPath) === normalizeFsPathKey(latestConfig.codexArchivedSessionsRoot);
+    };
+    if (!sessions.every(isSelectedSessionCurrent)) {
+      void vscode.window.showErrorMessage(t("app.restoreArchivedFailed"));
+      return { success: false };
+    }
+    const confirmedSources: Awaited<ReturnType<typeof captureOfficialUnarchiveSource>>[] = [];
+    let executable: Awaited<ReturnType<typeof captureOfficialUnarchiveExecutable>>;
+    try {
+      executable = await captureOfficialUnarchiveExecutable();
+      for (let start = 0; start < sessions.length; start += 8) {
+        const batch = sessions.slice(start, start + 8);
+        if (!batch.every(isSelectedSessionCurrent)) throw new OfficialUnarchiveError(false);
+        confirmedSources.push(...await Promise.all(batch.map(session => captureOfficialUnarchiveSource(session, latestConfig))));
+      }
+      if (!sessions.every(isSelectedSessionCurrent)) throw new OfficialUnarchiveError(false);
+    } catch {
+      void vscode.window.showErrorMessage(t("app.restoreArchivedFailed"));
+      return { success: false };
+    }
 
     const confirm = await vscode.window.showWarningMessage(
       sessions.length === 1 ? t("app.restoreArchivedConfirm") : t("app.restoreArchivedConfirmMulti", sessions.length),
@@ -4694,11 +4944,10 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     );
     if (confirm?.id !== "restore") return { success: false };
 
-    const latestConfig = getConfig();
-    const undoPairs: Array<{ archivedFsPath: string; activeFsPath: string }> = [];
     let restored = 0;
     let alreadyActive = 0;
     let failed = 0;
+    let unconfirmed = 0;
     let cancelled = 0;
     let firstActiveFsPath: string | undefined;
 
@@ -4717,20 +4966,25 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           const session = sessions[i]!;
           if (sessions.length > 1) progress.report({ message: `${i + 1}/${sessions.length}` });
           try {
+            if (!isSelectedSessionCurrent(session)) throw new OfficialUnarchiveError(false);
             const result = await restoreArchivedSessionToActive(session, historyService, latestConfig, {
               extensionVersion: getExtensionVersion(context.extension.packageJSON),
-              logger,
+              isCurrent,
+              isSelectionCurrent: () => isSelectedSessionCurrent(session),
+              executable,
+              confirmedSource: confirmedSources[i]!,
             });
+            if (!isCurrent()) throw new OfficialUnarchiveError(result.kind === "restored");
             if (!firstActiveFsPath) firstActiveFsPath = result.activeFsPath;
             if (result.kind === "restored") {
               restored += 1;
-              await sessionReferenceRelocator.relocate(result.archivedFsPath, result.activeFsPath);
-              if (result.undoable) undoPairs.push({ archivedFsPath: result.archivedFsPath, activeFsPath: result.activeFsPath });
+              await relocateSessionReferences(result.archivedFsPath, result.activeFsPath, session.identityKey);
             } else {
               alreadyActive += 1;
             }
           } catch (error) {
-            failed += 1;
+            if (error instanceof OfficialUnarchiveError && error.requestSent) unconfirmed += 1;
+            else failed += 1;
             logger.debug(
               formatDebugFields("restoreArchivedSession.failed", {
                 error: sanitizeDebugError(error),
@@ -4741,30 +4995,38 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       },
     );
 
-    pushRestoreArchivedUndo(undoPairs);
-    await refreshHistoryIndex(false);
-    refreshViews({ clearSearch: true, reloadProjectAssociations: true });
-    offerHistoryReloadHint();
+    let refreshed = false;
+    try {
+      const result = await refreshHistoryIndexWithResult(false);
+      refreshed = result.coreInventoryComplete;
+      refreshViews({ clearSearch: true, reloadProjectAssociations: true });
+      if (refreshed) offerHistoryReloadHint();
+    } catch {
+      // A refresh failure must not hide the operation result.
+    }
+    if (!refreshed) void vscode.window.showWarningMessage(t("app.restoreArchivedRefreshFailed"));
+    if (unconfirmed > 0) void vscode.window.showWarningMessage(t("app.restoreArchivedUnconfirmed", unconfirmed));
 
     if (sessions.length === 1) {
       if (restored > 0) {
-        if (undoPairs.length > 0) offerUndo(t("app.restoreArchivedDone"));
-        else void vscode.window.showInformationMessage(t("app.restoreArchivedDone"));
+        void vscode.window.showInformationMessage(t("app.restoreArchivedDone"));
       } else if (alreadyActive > 0) {
         void vscode.window.showInformationMessage(t("app.restoreArchivedAlreadyActive"));
       } else if (failed > 0) {
         void vscode.window.showErrorMessage(t("app.restoreArchivedFailed"));
       }
-    } else if (failed > 0 || cancelled > 0 || alreadyActive > 0) {
+    } else if (failed > 0 || unconfirmed > 0 || cancelled > 0 || alreadyActive > 0) {
       void vscode.window.showInformationMessage(
-        t("app.restoreArchivedPartialMulti", restored, alreadyActive, failed, cancelled),
+        t("app.restoreArchivedPartialMulti", restored, alreadyActive, failed, unconfirmed, cancelled),
       );
     } else {
-      if (undoPairs.length > 0) offerUndo(t("app.restoreArchivedDoneMulti", restored));
-      else void vscode.window.showInformationMessage(t("app.restoreArchivedDoneMulti", restored));
+      void vscode.window.showInformationMessage(t("app.restoreArchivedDoneMulti", restored));
     }
 
-    return { activeFsPath: firstActiveFsPath, success: restored > 0 || alreadyActive > 0 };
+    return {
+      activeFsPath: refreshed && isCurrent() ? firstActiveFsPath : undefined,
+      success: restored > 0 || alreadyActive > 0,
+    };
   };
 
   const archiveSessions = async (sessions: readonly SessionSummary[]): Promise<{ archivedFsPath?: string; success: boolean }> => {
@@ -4818,7 +5080,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
             if (!firstArchivedFsPath) firstArchivedFsPath = result.archivedFsPath;
             if (result.kind === "archived") {
               archived += 1;
-              await sessionReferenceRelocator.relocate(result.activeFsPath, result.archivedFsPath);
+              await relocateSessionReferences(result.activeFsPath, result.archivedFsPath, session.identityKey);
             } else {
               alreadyArchived += 1;
             }
@@ -5928,34 +6190,83 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.exportSessions", async (element?: unknown) => {
-      const sessions = collectSessionsFromTargets(resolveTargets(element));
+      const targets = resolveTargets(element);
+      const hasDateGroup = targets.some(target => target instanceof DayNode || target instanceof MonthNode || target instanceof YearNode);
+      const sessions = collectSessionsFromTargets(targets, hasDateGroup);
       if (sessions.length === 0) {
         void vscode.window.showInformationMessage(t("export.noSessionsSelected"));
         return;
       }
 
-      const mode = await vscode.window.showQuickPick(
-        [
-          ...(!sessions.some(session => session.source === "antigravity") ? [{ label: t("export.format.rawJsonl"), value: "raw" as const }] : []),
-          { label: t("export.format.sanitizedMarkdown"), value: "masked" as const },
-          { label: t("metadataBackup.exportTitle"), value: "metadata" as const },
-        ],
-        { title: t("export.format.title") },
-      );
+      const selectionKey = (session: SessionSummary): string =>
+        JSON.stringify([session.source, session.identityKey, normalizeFsPathKey(session.fsPath)]);
+      const originalKeys = new Set(sessions.map(selectionKey));
+      const collectCurrentDateSelection = () => collectSessionsFromTargets(targets, true)
+        .map(findCurrentMetadataSession).filter((session): session is SessionSummary => session !== undefined);
+      const sources = new Set(sessions.map(session => session.source));
+      const exportScope = sources.has("antigravity") ? captureAntigravitySourceScope(getConfig(), historyService.getIndex(), sessions) : undefined;
+      const isExportCurrent = (): boolean => {
+        if (!exportScope) return true;
+        const currentConfig = getConfig(), currentIndex = historyService.getIndex();
+        return isAntigravitySourceScopeCurrent(exportScope, currentConfig, currentIndex) &&
+          sessions.every(session => session.source !== "antigravity" || hasAntigravitySessionPermission(currentConfig, currentIndex, session));
+      };
+      if (!isExportCurrent()) {
+        void vscode.window.showWarningMessage(t("export.selectionChanged"));
+        return;
+      }
+      const mode = await showExportFormatDialog(sources);
       if (!mode) return;
-      if (mode.value === "metadata") {
-        await exportSessionMetadata(historyService.getIndex(), metadataStores, sessions, getExtensionVersion(context.extension.packageJSON)); return;
+      const selectionUnchanged = (): boolean => {
+        if (!hasDateGroup) return true;
+        const current = collectCurrentDateSelection();
+        return current.length === originalKeys.size && current.every(session => originalKeys.has(selectionKey(session)));
+      };
+      if (!isExportCurrent() || !selectionUnchanged()) {
+        void vscode.window.showWarningMessage(t("export.selectionChanged"));
+        return;
+      }
+      const exportTargets = new Map(exportScope?.targets.map(target => [target.fsPath, target]));
+      const isExportSessionCurrent = (session: SessionSummary): boolean => {
+        if (session.source !== "antigravity") return true;
+        const target = exportTargets.get(session.fsPath);
+        if (!exportScope || !target) return false;
+        const currentConfig = getConfig(), currentIndex = historyService.getIndex();
+        return isAntigravitySourceScopeEnvironmentCurrent(exportScope, currentConfig, currentIndex) &&
+          isAntigravitySourceScopeTargetCurrent(target, currentIndex) &&
+          hasAntigravitySessionPermission(currentConfig, currentIndex, session);
+      };
+      const resolveSessionsAfterDestination = hasDateGroup ? () => {
+        const index = historyService.getIndex();
+        const selected = collectCurrentDateSelection().filter(session =>
+          originalKeys.has(selectionKey(session)) && isExportSessionCurrent(session));
+        return { index, inventory: index.historySources ?? index.sessions, sessions: selected };
+      } : undefined;
+      if (mode === "metadata") {
+        await exportSessionMetadata(historyService.getIndex(), metadataStores, sessions, getExtensionVersion(context.extension.packageJSON),
+          resolveSessionsAfterDestination);
+        return;
       }
 
+      const resolveOriginalTitles = (selected: readonly SessionSummary[]) => selected.map(session => session.source === "antigravity"
+        ? { ...session, displayTitle: historyService.resolveCurrentDisplayTitle(session) }
+        : session);
       const result =
-        mode.value === "masked"
+        mode === "masked"
           ? await exportMaskedTranscripts({
               sessions,
+              resolveSessionsAfterDestination,
+              isCurrent: exportScope ? isExportSessionCurrent : undefined,
               sessionInventory:
                 historyService.getIndex().historySources ?? historyService.getIndex().sessions,
             })
           : await exportSessions({
-              sessions,
+              sessions: resolveOriginalTitles(sessions),
+              resolveSessionsAfterDestination: resolveSessionsAfterDestination && (() => {
+                const { inventory, sessions: current } = resolveSessionsAfterDestination();
+                return { inventory, sessions: resolveOriginalTitles(current) };
+              }),
+              isCurrent: exportScope ? isExportSessionCurrent : undefined,
               sessionInventory:
                 historyService.getIndex().historySources ?? historyService.getIndex().sessions,
               codexSessionsRoot: getConfig().sessionsRoot,
@@ -5974,18 +6285,18 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       void vscode.window.showInformationMessage(
         t("export.done", result.exported, result.failed, result.skipped),
       );
-      if (mode.value === "raw" && result.metadataStatus === "failed") {
+      if (mode === "raw" && result.metadataStatus === "failed") {
         void vscode.window.showWarningMessage(t("export.metadataFailed"));
       }
     }),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.cleanupMissingPins", async () => {
+    vscode.commands.registerCommand("codexHistoryViewer.cleanupMissingPins", () => undoService.withMetadataRestoreScope(async scope => {
       const candidates = pinStore.getAll().filter(pin => !historyService.findByFsPath(pin.fsPath));
       const canRemoveMissingPin = async (pin: PinEntry): Promise<boolean> => {
         const cfg = getConfig(), index = historyService.getIndex(), source = pin.source ?? resolvePinnedEntrySource(pin.fsPath, cfg);
-        if (!source || !isSourceInventoryComplete(index.sourceInventoryStates, source, cfg) || historyService.findByFsPath(pin.fsPath)
+        if (!source || isPendingSessionMove(pin.fsPath) || !isSourceInventoryComplete(index.sourceInventoryStates, source, cfg) || historyService.findByFsPath(pin.fsPath)
           || !index.sourceInventoryStates[source].allowedRoots.some(root => isPathInsideRoot(pin.fsPath, root))) return false;
         try { await fs.lstat(pin.fsPath); return false; }
         catch (error) {
@@ -6009,57 +6320,70 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         { id: "confirm", title: t("common.ok") },
       );
       if (choice?.id !== "confirm") return;
-      const confirmedPins: PinEntry[] = [];
-      for (const pin of missingPins) if (await canRemoveMissingPin(pin)) confirmedPins.push(pin);
-      const { unpinned } = await pinStore.unpinMany(confirmedPins.map(pin => pin.fsPath));
+      const { unpinned, confirmedPins } = await metadataMutationCoordinator.runExclusive(async () => {
+        const selected = new Map(missingPins.map(pin => [pin.cacheKey, pin]));
+        const confirmedPins: PinEntry[] = [];
+        for (const pin of pinStore.getAll()) {
+          const original = selected.get(pin.cacheKey);
+          if (original && original.pinnedAt === pin.pinnedAt && original.identityKey === pin.identityKey &&
+              await canRemoveMissingPin(pin)) confirmedPins.push(pin);
+        }
+        const removablePins = confirmedPins.filter(pin => !isPendingSessionMove(pin.fsPath));
+        const { unpinned } = await pinStore.unpinMany(removablePins.map(pin => pin.fsPath));
+        undoService.captureMetadataRestoreSnapshots(scope, removablePins);
+        return { unpinned, confirmedPins: removablePins };
+      });
       refreshViews();
       if (unpinned > 0) {
-        pushUndoAction(t("undo.label.cleanupMissingPins", unpinned), async () => {
-          await pinStore.restore(confirmedPins);
-          refreshViews();
-        });
-        offerUndo(t("app.cleanupMissingPinsDone", unpinned));
+        const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.cleanupMissingPins", unpinned), confirmedPins,
+          restorePins, () => refreshViews());
+        const message = t("app.cleanupMissingPinsDone", unpinned);
+        if (undoAction) offerUndo(message, undoAction);
+        else void vscode.window.showInformationMessage(message);
       }
-    }),
+    })),
   );
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.emptyTrash", async () => {
-      await refreshStorageStats();
-      const legacyFiles = await listLegacyFiles(context.globalStorageUri);
-      const trashCount = storageStats.trashFileCount;
-
-      if (trashCount === 0 && legacyFiles.length === 0) {
-        void vscode.window.showInformationMessage(t("trash.empty"));
+  let legacyCleanupInProgress = false;
+  const deleteLegacyData = async (): Promise<void> => {
+    if (legacyCleanupInProgress) return;
+    legacyCleanupInProgress = true;
+    try {
+      const plan = await planLegacyStorageCleanup(context.globalStorageUri);
+      if (plan.entries.length === 0) {
+        if (plan.unverified) void vscode.window.showWarningMessage(t("legacyCleanup.unavailable"));
+        else void vscode.window.showInformationMessage(t("legacyCleanup.empty"));
         return;
       }
-
-      const confirmMessage = t("trash.deleteConfirm");
-      const choice = await vscode.window.showWarningMessage(confirmMessage, { modal: true }, { id: "confirm", title: t("common.ok") });
-      if (choice?.id !== "confirm") return;
-
-      const result = await emptyTrashAndCleanupLegacy(context.globalStorageUri);
-      await refreshStorageStats();
-      statusProvider.refresh();
-
-      if (result.failedPaths.length > 0) {
-        void vscode.window.showWarningMessage(
-          t("trash.cleanupPartialFailed", result.failedPaths.length),
-        );
-        return;
-      }
-
-      void vscode.window.showInformationMessage(
-        t("trash.removed"),
+      const backups = plan.entries.filter(entry => entry.kind === "backup").length;
+      const choice = await vscode.window.showWarningMessage(
+        t("legacyCleanup.confirm", backups, plan.entries.length - backups),
+        { modal: true, detail: t("legacyCleanup.detail") },
+        { id: "delete", title: t("legacyCleanup.action") },
       );
-    }),
+      if (choice?.id !== "delete") return;
+
+      const result = await cleanupLegacyStorage(context.globalStorageUri, plan);
+      if (result.failed) void vscode.window.showWarningMessage(t("legacyCleanup.partial", result.removed, result.failed));
+      else void vscode.window.showInformationMessage(t("legacyCleanup.removed", result.removed));
+    } finally {
+      try {
+        await refreshStorageStats();
+        statusProvider.refresh();
+      } finally {
+        legacyCleanupInProgress = false;
+        settingsPanel.refreshLegacyCleanup();
+      }
+    }
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("codexHistoryViewer.deleteLegacyData", deleteLegacyData),
+    vscode.commands.registerCommand("codexHistoryViewer.emptyTrash", deleteLegacyData),
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.cleanupHandoffs", async () => {
-      await refreshStorageStats();
-      const handoffCount = storageStats.handoffCount;
-      const handoffBytes = storageStats.handoffBytes;
+      const { handoffCount, handoffBytes } = await refreshStorageStats();
 
       if (handoffCount === 0) {
         void vscode.window.showInformationMessage(t("handoff.cleanupEmpty"));
@@ -6089,18 +6413,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.undoLastAction", async () => {
-      const action = await undoService.undoLast();
-      if (!action) {
-        void vscode.window.showInformationMessage(t("undo.none"));
-        return;
-      }
-      if (action.postUndoRefresh !== "none") {
-        await refreshHistoryIndex(false);
-        refreshViews({ clearSearch: true, reloadProjectAssociations: true });
-      }
-      void vscode.window.showInformationMessage(t("undo.done", action.label));
-    }),
+    vscode.commands.registerCommand("codexHistoryViewer.undoLastAction", () => undoLastAction()),
   );
 
   const resolveCustomTitleSession = (element?: unknown): SessionSummary | undefined => {
@@ -6112,21 +6425,44 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     }
     if (isSessionNode(element)) element = { fsPath: element.session.fsPath };
     if (!element || typeof element !== "object") return undefined;
-    if (!("fsPath" in element)) return resolveSessionFromElementOrFsPath(historyService, element);
+    if (!("fsPath" in element)) {
+      const session = resolveSessionFromElementOrFsPath(historyService, element);
+      return session && !isPendingSessionMove(session.fsPath) ? session : undefined;
+    }
 
     const fsPath = validateSessionCommandFsPath(element.fsPath);
-    if (!fsPath) return undefined;
+    if (!fsPath || isPendingSessionMove(fsPath)) return undefined;
     const index = historyService.getIndex();
     const source = findSessionHistorySource(index, normalizeCacheKey(fsPath));
     const identityKey = resolveSessionIdentityKeyArgument(element);
     if (!source || ("identityKey" in element && identityKey !== source.identityKey)) return undefined;
     // Titles are shared by conversation, while the explicit physical path remains authoritative.
-    return index.byIdentityKey.get(source.identityKey) ?? source;
+    const session = index.byIdentityKey.get(source.identityKey) ?? source;
+    return isPendingSessionMove(session.fsPath) ? undefined : session;
   };
 
-  const clearCustomTitleForSession = async (session: SessionSummary): Promise<boolean> => {
-    const previousTitle = normalizeCustomTitle(titleOverrideStore.getTitle(session) ?? session.customTitle ?? "");
-    const changed = await titleOverrideStore.clear(session);
+  const resolveMetadataTitleTarget = (session: SessionSummary, location: MetadataRestoreLocation): SessionSummary | undefined => {
+    if (location.fsPath === session.fsPath) return session;
+    const moved = { ...session, fsPath: location.fsPath, cacheKey: location.cacheKey };
+    const index = historyService.getIndex();
+    const indexed = findSessionHistorySource(index, location.cacheKey);
+    if (indexed) return findSameSessionHistorySource(index, moved);
+    // A confirmed Codex move can reach a location that is excluded from the current inventory.
+    return session.source === "codex" && session.meta.id ? moved : undefined;
+  };
+
+  const clearCustomTitleForSession = async (session: SessionSummary, scope: MetadataRestoreScope): Promise<boolean> => {
+    const result = await metadataMutationCoordinator.runExclusive(async () => {
+      const location = undoService.resolveMetadataRestoreLocation(scope, session.fsPath);
+      const current = location && resolveMetadataTitleTarget(session, location);
+      if (!current) return undefined;
+      const previousTitle = normalizeCustomTitle(titleOverrideStore.getTitle(current) ?? current.customTitle ?? "");
+      const changed = await titleOverrideStore.clear(current);
+      if (changed) undoService.captureMetadataRestoreSnapshots(scope, [current]);
+      return { previousTitle, changed, current };
+    });
+    if (!result) return false;
+    const { previousTitle, changed, current } = result;
     if (!changed) {
       logger.debug(
         formatDebugFields("customTitle clear noop", {
@@ -6145,11 +6481,17 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         hadTitle: !!previousTitle,
       }),
     );
-    if (previousTitle) {
-      pushUndoAction(
+    const undoAction = previousTitle
+      ? pushMetadataRestoreUndo(
+        scope,
         t("undo.label.customTitleClear"),
+        [current],
+        async ([target]) => {
+          const relocated = target && resolveMetadataTitleTarget(target.entry, target.location);
+          if (!relocated) return 0;
+          await titleOverrideStore.set(relocated, previousTitle);
+        },
         async () => {
-          await titleOverrideStore.set(session, previousTitle);
           await refreshAfterTitleOverrideChange();
           logger.debug(
             formatDebugFields("customTitle undoClear done", {
@@ -6157,17 +6499,18 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
             }),
           );
         },
-        undefined,
-        { postUndoRefresh: "none" },
-      );
-      offerUndo(t("customTitle.cleared"));
+        "none",
+      )
+      : undefined;
+    if (undoAction) {
+      offerUndo(t("customTitle.cleared"), undoAction);
     } else {
       void vscode.window.showInformationMessage(t("customTitle.cleared"));
     }
     return true;
   };
 
-  const setCustomTitleForSession = async (session: SessionSummary): Promise<boolean> => {
+  const setCustomTitleForSession = async (session: SessionSummary, scope: MetadataRestoreScope): Promise<boolean> => {
     const input = await vscode.window.showInputBox({
       title: t("customTitle.input.title"),
       prompt: t("customTitle.input.prompt"),
@@ -6188,28 +6531,36 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     }
 
     const originalTitle = normalizeCustomTitle(session.originalTitle ?? session.displayTitle);
-    const currentTitle = normalizeCustomTitle(session.customTitle ?? "");
     if (!nextTitle || (originalTitle && nextTitle === originalTitle)) {
-      return clearCustomTitleForSession(session);
+      return clearCustomTitleForSession(session, scope);
     }
 
-    if (currentTitle === nextTitle) {
+    const result = await metadataMutationCoordinator.runExclusive(async () => {
+      const location = undoService.resolveMetadataRestoreLocation(scope, session.fsPath);
+      const current = location && resolveMetadataTitleTarget(session, location);
+      if (!current) return undefined;
+      const previousTitle = normalizeCustomTitle(titleOverrideStore.getTitle(current) ?? "");
+      if (previousTitle === nextTitle) return { changed: false, hadTitle: true };
+      await titleOverrideStore.set(current, nextTitle);
+      return { changed: true, hadTitle: Boolean(previousTitle) };
+    });
+    if (!result) return false;
+    if (!result.changed) {
       logger.debug(
         formatDebugFields("customTitle set noop", {
           session: safeDebugBasename(session.fsPath),
-          hadTitle: !!currentTitle,
+          hadTitle: result.hadTitle,
         }),
       );
       void vscode.window.showInformationMessage(t("customTitle.noChanges"));
       return false;
     }
 
-    await titleOverrideStore.set(session, nextTitle);
     await refreshAfterTitleOverrideChange();
     logger.debug(
       formatDebugFields("customTitle set done", {
         session: safeDebugBasename(session.fsPath),
-        hadTitle: !!currentTitle,
+        hadTitle: result.hadTitle,
         length: nextTitle.length,
       }),
     );
@@ -6217,7 +6568,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
     return true;
   };
 
-  const manageCustomTitleForSession = async (session: SessionSummary): Promise<boolean> => {
+  const manageCustomTitleForSession = async (session: SessionSummary, scope: MetadataRestoreScope): Promise<boolean> => {
     const items: Array<vscode.QuickPickItem & { action: "set" | "clear" }> = [
       {
         label: t("customTitle.action.set"),
@@ -6243,7 +6594,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         action: picked.action,
       }),
     );
-    return picked.action === "clear" ? clearCustomTitleForSession(session) : setCustomTitleForSession(session);
+    return picked.action === "clear" ? clearCustomTitleForSession(session, scope) : setCustomTitleForSession(session, scope);
   };
 
   type ProjectTreeTarget = ProjectNode | RelatedGroupNode;
@@ -6276,7 +6627,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       }),
     );
     if (previous?.alias) {
-      pushUndoAction(
+      const undoAction = pushUndoAction(
         t("undo.label.projectAliasClear"),
         async () => {
           await projectAliasStore.set(cwd, previous.alias);
@@ -6285,7 +6636,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         undefined,
         { postUndoRefresh: "none" },
       );
-      offerUndo(t("projectAlias.cleared"));
+      offerUndo(t("projectAlias.cleared"), undoAction);
     } else {
       void vscode.window.showInformationMessage(t("projectAlias.cleared"));
     }
@@ -6337,7 +6688,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         length: nextAlias.length,
       }),
     );
-    pushUndoAction(
+    const undoAction = pushUndoAction(
       t("undo.label.projectAliasSet"),
       async () => {
         if (currentAlias) await projectAliasStore.set(cwd, currentAlias);
@@ -6347,7 +6698,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       undefined,
       { postUndoRefresh: "none" },
     );
-    offerUndo(t("projectAlias.saved"));
+    offerUndo(t("projectAlias.saved"), undoAction);
     return true;
   };
 
@@ -6553,7 +6904,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       return false;
     }
     await refreshAfterProjectAssociationChange(before);
-    pushUndoAction(
+    const undoAction = pushUndoAction(
       undoLabel,
       async () => {
         await restoreProjectAssociationsAndRefresh(before);
@@ -6561,7 +6912,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       undefined,
       { postUndoRefresh: "none" },
     );
-    offerUndo(t("projectAssociation.saved"));
+    offerUndo(t("projectAssociation.saved"), undoAction);
     return true;
   };
 
@@ -6726,7 +7077,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       if ((await vscode.window.showWarningMessage(message, { modal: true }, confirm)) !== confirm) return false;
       if (!(await projectAssociationStore.removeBySourceCwd(parentAssociation.sourceCwd))) return false;
       await refreshAfterProjectAssociationChange(before);
-      pushUndoAction(
+      const undoAction = pushUndoAction(
         t("undo.label.projectAssociationClear"),
         async () => {
           await restoreProjectAssociationsAndRefresh(before);
@@ -6734,7 +7085,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         undefined,
         { postUndoRefresh: "none" },
       );
-      offerUndo(t("projectAssociation.cleared"));
+      offerUndo(t("projectAssociation.cleared"), undoAction);
       return true;
     }
 
@@ -6787,7 +7138,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       await projectAssociationStore.removeDirectSourcesForTargetCwd(targetCwd);
     }
     await refreshAfterProjectAssociationChange(before);
-    pushUndoAction(
+    const undoAction = pushUndoAction(
       picked.source
         ? t("undo.label.projectAssociationClear")
         : t("undo.label.projectAssociationClearAll"),
@@ -6797,7 +7148,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       undefined,
       { postUndoRefresh: "none" },
     );
-    offerUndo(t("projectAssociation.cleared"));
+    offerUndo(t("projectAssociation.cleared"), undoAction);
     return true;
   };
 
@@ -6882,7 +7233,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       return false;
     }
     await refreshAfterProjectAssociationChange(before);
-    pushUndoAction(
+    const undoAction = pushUndoAction(
       t("undo.label.projectAssociationChangeMode"),
       async () => {
         await restoreProjectAssociationsAndRefresh(before);
@@ -6890,7 +7241,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       undefined,
       { postUndoRefresh: "none" },
     );
-    offerUndo(t("projectAssociation.saved"));
+    offerUndo(t("projectAssociation.saved"), undoAction);
     return true;
   };
 
@@ -6973,36 +7324,36 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.setCustomTitle", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.setCustomTitle", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       const session = resolveCustomTitleSession(element);
       if (!session) {
         void vscode.window.showInformationMessage(t("customTitle.noSessionSelected"));
         return false;
       }
-      return setCustomTitleForSession(session);
-    }),
+      return setCustomTitleForSession(session, scope);
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.clearCustomTitle", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.clearCustomTitle", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       const session = resolveCustomTitleSession(element);
       if (!session) {
         void vscode.window.showInformationMessage(t("customTitle.noSessionSelected"));
         return false;
       }
-      return clearCustomTitleForSession(session);
-    }),
+      return clearCustomTitleForSession(session, scope);
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.manageCustomTitle", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.manageCustomTitle", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       const session = resolveCustomTitleSession(element);
       if (!session) {
         void vscode.window.showInformationMessage(t("customTitle.noSessionSelected"));
         return false;
       }
-      return manageCustomTitleForSession(session);
-    }),
+      return manageCustomTitleForSession(session, scope);
+    })),
   );
 
   context.subscriptions.push(
@@ -7059,7 +7410,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.editSessionAnnotation", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.editSessionAnnotation", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       const sessions = resolveAnnotationTargets(element);
       if (sessions.length === 0) {
         void vscode.window.showInformationMessage(t("annotation.noSessionSelected"));
@@ -7076,9 +7427,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       );
       if (!action) return;
 
-      const previous = snapshotAnnotations(sessions);
-      const sessionPaths = sessions.map((s) => s.fsPath);
-      let changed = 0;
+      let applied: Awaited<ReturnType<typeof mutateCurrentAnnotations>>;
 
       if (action.value === "edit") {
         const seed = sessions.length === 1 ? annotationStore.get(sessions[0]!.fsPath) : null;
@@ -7098,12 +7447,13 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
         const tags = normalizeTags(tagsInput.split(","));
         const note = noteInput.trim();
-        for (const s of sessions) {
-          const current = annotationStore.get(s.fsPath);
-          if (isSameAnnotationValue(current, tags, note)) continue;
-          await annotationStore.set(s.fsPath, { tags, note });
-          changed += 1;
-        }
+        applied = await mutateCurrentAnnotations(scope, sessions, async currentSessions => {
+          for (const session of currentSessions) {
+            const current = annotationStore.get(session.fsPath);
+            if (isSameSessionAnnotationContent(current, tags, note)) continue;
+            await annotationStore.set(session.fsPath, { tags, note });
+          }
+        });
       } else if (action.value === "addExisting") {
         const tagStats = annotationStore.listTagStats();
         if (tagStats.length === 0) {
@@ -7119,7 +7469,8 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           { title: t("annotation.addTags.title"), canPickMany: true },
         );
         if (!picked || picked.length === 0) return;
-        changed = await annotationStore.addTagsMany(sessionPaths, picked.map((x) => x.tag));
+        applied = await mutateCurrentAnnotations(scope, sessions, current =>
+          annotationStore.addTagsMany(current.map(session => session.fsPath), picked.map(x => x.tag)));
       } else {
         const tagUnion = new Map<string, string>();
         for (const s of sessions) {
@@ -7138,24 +7489,27 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           { title: t("annotation.removeTags.title"), canPickMany: true },
         );
         if (!picked || picked.length === 0) return;
-        changed = await annotationStore.removeTagsMany(sessionPaths, picked.map((x) => x.tag));
+        applied = await mutateCurrentAnnotations(scope, sessions, current =>
+          annotationStore.removeTagsMany(current.map(session => session.fsPath), picked.map(x => x.tag)));
       }
 
-      if (changed <= 0) {
+      const changed = applied;
+      if (changed.length === 0) {
         void vscode.window.showInformationMessage(t("annotation.noChanges"));
         return;
       }
       refreshViews();
 
-      pushUndoAction(t("undo.label.annotationUpdate", sessions.length), async () => {
-        await restoreAnnotations(sessions, previous);
-      });
-      offerUndo(t("undo.offer.annotationUpdate", changed));
-    }),
+      const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.annotationUpdate", changed.length), changed,
+        restoreAnnotations);
+      const message = t("undo.offer.annotationUpdate", changed.length);
+      if (undoAction) offerUndo(message, undoAction);
+      else void vscode.window.showInformationMessage(message);
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.removeSessionTag", async (elementOrArgs?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.removeSessionTag", (elementOrArgs?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       const tag =
         typeof elementOrArgs === "string"
           ? elementOrArgs.trim()
@@ -7169,22 +7523,17 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       const sessions = resolveAnnotationTargets(elementOrArgs);
       if (sessions.length === 0) return;
 
-      const previous = snapshotAnnotations(sessions);
-      const changed = await annotationStore.removeTagsMany(
-        sessions.map((s) => s.fsPath),
-        [tag],
-      );
-      if (changed <= 0) return;
+      const changed = await mutateCurrentAnnotations(scope, sessions, current =>
+        annotationStore.removeTagsMany(current.map(session => session.fsPath), [tag]));
+      if (changed.length === 0) return;
 
       refreshViews();
-      pushUndoAction(t("undo.label.removeTag", tag), async () => {
-        await restoreAnnotations(sessions, previous);
-      });
-    }),
+      pushMetadataRestoreUndo(scope, t("undo.label.removeTag", tag), changed, restoreAnnotations);
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.renameTagGlobally", async () => {
+    vscode.commands.registerCommand("codexHistoryViewer.renameTagGlobally", () => undoService.withMetadataRestoreScope(async scope => {
       const tagStats = annotationStore.listTagStats();
       if (tagStats.length === 0) {
         void vscode.window.showInformationMessage(t("tagRename.noTags"));
@@ -7225,55 +7574,25 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       }
 
       const sourceKey = sourceTag.toLowerCase();
-      const annotations = annotationStore.getAll();
-      const changed = new Map<string, { fsPath: string; before: { tags: string[]; note: string } | null }>();
-      let changedCount = 0;
-      for (const ann of annotations) {
-        const hasSource = ann.tags.some((tag) => String(tag ?? "").toLowerCase() === sourceKey);
-        if (!hasSource) continue;
+      const changed = await changeGlobalAnnotationTags(scope, tags =>
+        normalizeTags(tags.map(tag => tag.toLowerCase() === sourceKey ? destinationTag : tag)));
 
-        const nextTags = normalizeTags(
-          ann.tags.map((tag) => (String(tag ?? "").toLowerCase() === sourceKey ? destinationTag : tag)),
-        );
-        if (isSameAnnotationValue({ tags: ann.tags, note: ann.note }, nextTags, ann.note)) continue;
-
-        const key = normalizeCacheKey(ann.fsPath);
-        if (!changed.has(key)) {
-          changed.set(key, {
-            fsPath: ann.fsPath,
-            before: { tags: [...ann.tags], note: ann.note },
-          });
-        }
-
-        await annotationStore.set(ann.fsPath, { tags: nextTags, note: ann.note });
-        changedCount += 1;
-      }
-
-      if (changedCount <= 0) {
+      if (changed.length === 0) {
         void vscode.window.showInformationMessage(t("tag.noMatching"));
         return;
       }
 
       refreshViews();
-      pushUndoAction(t("undo.label.renameTagGlobally", sourceTag, destinationTag), async () => {
-        for (const entry of changed.values()) {
-          if (!entry.before) {
-            await annotationStore.remove(entry.fsPath);
-          } else {
-            await annotationStore.set(entry.fsPath, {
-              tags: entry.before.tags,
-              note: entry.before.note,
-            });
-          }
-        }
-        refreshViews();
-      });
-      offerUndo(t("tagRename.done", sourceTag, destinationTag, changedCount));
-    }),
+      const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.renameTagGlobally", sourceTag, destinationTag),
+        changed, restoreAnnotations);
+      const message = t("tagRename.done", sourceTag, destinationTag, changed.length);
+      if (undoAction) offerUndo(message, undoAction);
+      else void vscode.window.showInformationMessage(message);
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.deleteTagsGlobally", async () => {
+    vscode.commands.registerCommand("codexHistoryViewer.deleteTagsGlobally", () => undoService.withMetadataRestoreScope(async scope => {
       const tagStats = annotationStore.listTagStats();
       if (tagStats.length === 0) {
         void vscode.window.showInformationMessage(t("tagDelete.noTags"));
@@ -7294,46 +7613,19 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       if (!picked || picked.length === 0) return;
 
       const removeKeys = new Set(picked.map((x) => x.tag.toLowerCase()));
-      const annotations = annotationStore.getAll();
-      const changed = new Map<string, { fsPath: string; before: { tags: string[]; note: string } | null }>();
-      let changedCount = 0;
-      for (const ann of annotations) {
-        const nextTags = ann.tags.filter((tag) => !removeKeys.has(String(tag ?? "").toLowerCase()));
-        if (isSameAnnotationValue({ tags: ann.tags, note: ann.note }, nextTags, ann.note)) continue;
+      const changed = await changeGlobalAnnotationTags(scope, tags => tags.filter(tag => !removeKeys.has(tag.toLowerCase())));
 
-        const key = normalizeCacheKey(ann.fsPath);
-        if (!changed.has(key)) {
-          changed.set(key, {
-            fsPath: ann.fsPath,
-            before: { tags: [...ann.tags], note: ann.note },
-          });
-        }
-
-        await annotationStore.set(ann.fsPath, { tags: nextTags, note: ann.note });
-        changedCount += 1;
-      }
-
-      if (changedCount <= 0) {
+      if (changed.length === 0) {
         void vscode.window.showInformationMessage(t("tag.noMatching"));
         return;
       }
 
       refreshViews();
-      pushUndoAction(t("undo.label.deleteTagsGlobally", picked.length), async () => {
-        for (const entry of changed.values()) {
-          if (!entry.before) {
-            await annotationStore.remove(entry.fsPath);
-          } else {
-            await annotationStore.set(entry.fsPath, {
-              tags: entry.before.tags,
-              note: entry.before.note,
-            });
-          }
-        }
-        refreshViews();
-      });
-      offerUndo(t("tagDelete.done", changedCount));
-    }),
+      const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.deleteTagsGlobally", picked.length), changed, restoreAnnotations);
+      const message = t("tagDelete.done", changed.length);
+      if (undoAction) offerUndo(message, undoAction);
+      else void vscode.window.showInformationMessage(message);
+    })),
   );
 
   context.subscriptions.push(
@@ -7668,34 +7960,48 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.restoreArchivedSession", async (elementOrArgs?: unknown) => {
+      if (codexSessionMoveInProgress || deleteSessionsInProgress) return false;
       const { sessions, invalidCount, direct } = resolveMoveCommandTargets(elementOrArgs);
       if (invalidCount > 0 || sessions.length === 0) {
         void vscode.window.showInformationMessage(t("app.restoreArchivedUnsupported"));
         return false;
       }
       const revealMessageIndex = direct ? resolveRevealIndexFromArgs(elementOrArgs) : undefined;
-      const result = await restoreArchivedSessions(sessions);
-      if (result.activeFsPath && typeof revealMessageIndex === "number") {
-        await chatOpenPositionStore.set(result.activeFsPath, revealMessageIndex);
+      const initialConfig = getConfig();
+      codexSessionMoveInProgress = true;
+      try {
+        const result = await restoreArchivedSessions(sessions);
+        if (!hasSameHistoryIndexConfig(initialConfig, getConfig())) return false;
+        if (result.activeFsPath && typeof revealMessageIndex === "number") {
+          await chatOpenPositionStore.set(result.activeFsPath, revealMessageIndex);
+        }
+        return result.activeFsPath ? { activeFsPath: result.activeFsPath } : result.success;
+      } finally {
+        codexSessionMoveInProgress = false;
       }
-      return result.activeFsPath ? { activeFsPath: result.activeFsPath } : result.success;
     }),
   );
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codexHistoryViewer.archiveSession", async (elementOrArgs?: unknown) => {
+      if (codexSessionMoveInProgress || deleteSessionsInProgress) return false;
       const { sessions, invalidCount } = resolveMoveCommandTargets(elementOrArgs);
       if (invalidCount > 0 || sessions.length === 0) {
         void vscode.window.showInformationMessage(t("app.archiveSessionUnsupported"));
         return false;
       }
-      const result = await archiveSessions(sessions);
-      return result.archivedFsPath ? { archivedFsPath: result.archivedFsPath } : result.success;
+      codexSessionMoveInProgress = true;
+      try {
+        const result = await archiveSessions(sessions);
+        return result.archivedFsPath ? { archivedFsPath: result.archivedFsPath } : result.success;
+      } finally {
+        codexSessionMoveInProgress = false;
+      }
     }),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.pinSession", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.pinSession", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       // When multiple items are selected, pin the whole selection in one operation.
       const hasDirectFsPath =
         !!element &&
@@ -7712,30 +8018,31 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       }
       const fsPaths = sessions.map((session) => session.fsPath);
       if (fsPaths.length === 0) return;
-      const { pinned, skipped, added } = await pinStore.pinSessions(sessions);
+      const { pinned, skipped, added } = await pinCurrentSessions(sessions, scope);
       refreshViews();
-      const newlyPinned = added.map((pin) => pin.fsPath);
-      if (newlyPinned.length > 0) {
-        const newlyPinnedTokens = added.map((pin) => ({
-          cacheKey: pin.cacheKey,
-          identityKey: pin.identityKey,
-          pinnedAt: pin.pinnedAt,
-        }));
-        pushUndoAction(t("undo.label.pin", newlyPinned.length), async () => {
-          const relocatedPaths = pinStore
-            .getAll()
-            .filter((pin) =>
-              newlyPinnedTokens.some((token) =>
-                pin.pinnedAt === token.pinnedAt &&
-                (token.identityKey
-                  ? pin.identityKey === token.identityKey
-                  : pin.cacheKey === token.cacheKey),
-              ),
-            )
-            .map((pin) => pin.fsPath);
-          await pinStore.unpinMany([...newlyPinned, ...relocatedPaths]);
+      if (added.length > 0) {
+        const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.pin", added.length), added, async current => {
+          const pins = pinStore.getAll();
+          const paths = new Set<string>();
+          let alreadyUnpinned = 0;
+          let matching = 0;
+          for (const { entry, location } of current) {
+            const related = pins.filter(pin => (entry.identityKey && pin.identityKey === entry.identityKey) ||
+              pin.cacheKey === entry.cacheKey || pin.cacheKey === location.cacheKey);
+            if (related.length === 0) {
+              alreadyUnpinned++;
+              continue;
+            }
+            const ownedPins = related.filter(pin => pin.pinnedAt === entry.pinnedAt &&
+              (!entry.identityKey || pin.identityKey === entry.identityKey));
+            if (ownedPins.length === 0) continue;
+            matching++;
+            for (const pin of ownedPins) paths.add(pin.fsPath);
+          }
+          const { unpinned } = await pinStore.unpinMany([...paths]);
+          return alreadyUnpinned + Math.min(matching, unpinned);
         });
-        offerUndo(t("undo.offer.pin", newlyPinned.length));
+        if (undoAction) offerUndo(t("undo.offer.pin", added.length), undoAction);
       }
       if (pinned === 1 && skipped === 0) {
         void vscode.window.showInformationMessage(t("app.pinDone"));
@@ -7744,11 +8051,11 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       } else {
         void vscode.window.showInformationMessage(t("app.pinDoneNoop"));
       }
-    }),
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.unpinSession", async (element?: unknown) => {
+    vscode.commands.registerCommand("codexHistoryViewer.unpinSession", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
       // When multiple items are selected, unpin the whole selection in one operation (including missing pins).
       const hasDirectFsPath =
         !!element &&
@@ -7775,15 +8082,22 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         fsPaths = collectUnpinFsPaths(targets);
       }
       if (fsPaths.length === 0) return;
-      const fsPathKeys = new Set(fsPaths.map((p) => normalizeCacheKey(p)));
-      const pinnedNow = pinStore.getAll().filter((pin) => fsPathKeys.has(pin.cacheKey));
-      const { unpinned, skipped } = await pinStore.unpinMany(fsPaths);
-      refreshViews();
-      if (pinnedNow.length > 0) {
-        pushUndoAction(t("undo.label.unpin", pinnedNow.length), async () => {
-          await pinStore.restore(pinnedNow);
+      const fsPathKeys = new Set(fsPaths.map(p => normalizeCacheKey(p)));
+      const requested = new Map(pinStore.getAll().filter(pin => fsPathKeys.has(pin.cacheKey)).map(pin => [pin.cacheKey, pin]));
+      const { unpinned, skipped, pinnedNow } = await metadataMutationCoordinator.runExclusive(async () => {
+        const pinnedNow = pinStore.getAll().filter(pin => {
+          const original = requested.get(pin.cacheKey);
+          return !isPendingSessionMove(pin.fsPath) && original?.pinnedAt === pin.pinnedAt && original.identityKey === pin.identityKey;
         });
-        offerUndo(t("undo.offer.unpin", pinnedNow.length));
+        const result = await pinStore.unpinMany(pinnedNow.map(pin => pin.fsPath));
+        undoService.captureMetadataRestoreSnapshots(scope, pinnedNow);
+        return { unpinned: result.unpinned, skipped: result.skipped + fsPathKeys.size - pinnedNow.length, pinnedNow };
+      });
+      refreshViews();
+      if (unpinned > 0 && pinnedNow.length > 0) {
+        const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.unpin", pinnedNow.length), pinnedNow,
+          restorePins);
+        if (undoAction) offerUndo(t("undo.offer.unpin", pinnedNow.length), undoAction);
       }
       if (unpinned === 1 && skipped === 0) {
         void vscode.window.showInformationMessage(t("app.unpinDone"));
@@ -7792,15 +8106,17 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
       } else {
         void vscode.window.showInformationMessage(t("app.unpinDoneNoop"));
       }
-    }),
+    })),
   );
 
-  const resolveVisibilityCommandSessions = (element?: unknown): SessionSummary[] => {
-    // Resolve explicit session rows without applying the History location filter.
-    // Pinned can expose archived rows independently from the History display target.
-    const candidates = resolveTargets(element)
+  const getVisibilityCommandCandidates = (element?: unknown): SessionSummary[] =>
+    resolveTargets(element)
       .filter((target): target is Extract<TreeNode, { session: SessionSummary }> => isSessionNode(target))
       .map((target) => target.session);
+
+  const resolveVisibilityCommandSessions = (candidates: readonly SessionSummary[]): SessionSummary[] => {
+    // Resolve explicit session rows without applying the History location filter.
+    // Pinned can expose archived rows independently from the History display target.
     const byIdentity = new Map<string, SessionSummary>();
     const index = historyService.getIndex();
     const requestedIdentityKeys = new Set(candidates.map((candidate) => candidate.identityKey));
@@ -7819,7 +8135,7 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         : identityMatches.length === 1
           ? identityMatches[0]
           : undefined;
-      if (!current || current.source !== candidate.source) continue;
+      if (!current || current.source !== candidate.source || isPendingSessionMove(current.fsPath)) continue;
       byIdentity.set(current.identityKey, current);
     }
     return Array.from(byIdentity.values());
@@ -7847,13 +8163,21 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
   };
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.hideSessions", async (element?: unknown) => {
-      const sessions = resolveVisibilityCommandSessions(element);
-      if (sessions.length === 0) return false;
-      const hadVisibleSession = sessions.some((session) => !hiddenSessionStore.isHidden(session));
+    vscode.commands.registerCommand("codexHistoryViewer.hideSessions", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
+      const candidates = getVisibilityCommandCandidates(element);
       let result: Awaited<ReturnType<HiddenSessionStore["hideSessions"]>>;
+      let hadVisibleSession: boolean;
       try {
-        result = await hiddenSessionStore.hideSessions(sessions);
+        const current = await metadataMutationCoordinator.runExclusive(async () => {
+          const sessions = resolveVisibilityCommandSessions(candidates);
+          if (sessions.length === 0) return undefined;
+          const hadVisibleSession = sessions.some(session => !hiddenSessionStore.isHidden(session));
+          const result = await hiddenSessionStore.hideSessions(sessions);
+          undoService.captureMetadataRestoreSnapshots(scope, result.entries);
+          return { result, hadVisibleSession };
+        });
+        if (!current) return false;
+        ({ result, hadVisibleSession } = current);
       } catch (error) {
         logger.debug(`sessionVisibility.hide failed error=${sanitizeDebugError(error)}`);
         void vscode.window.showErrorMessage(t("sessionVisibility.hideFailed"));
@@ -7865,45 +8189,51 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
         return false;
       }
       await refreshAfterVisibilityMutation();
-      const identities = result.entries.map((entry) => entry.identityKey);
-      pushUndoAction(t("undo.label.hideSessions", result.changed), async () => {
-        await hiddenSessionStore.removeByIdentityKeys(identities);
-        await refreshAfterVisibilityMutation();
-      }, undefined, { postUndoRefresh: "none" });
-      offerUndo(t("sessionVisibility.hidden", result.changed, result.skipped));
+      const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.hideSessions", result.changed), result.entries,
+        async entries => { await hiddenSessionStore.removeByIdentityKeys(entries.map(({ entry }) => entry.identityKey)); },
+        refreshAfterVisibilityMutation, "none");
+      const message = t("sessionVisibility.hidden", result.changed, result.skipped);
+      if (undoAction) offerUndo(message, undoAction);
+      else void vscode.window.showInformationMessage(message);
       return true;
-    }),
+    })),
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.unhideSessions", async (element?: unknown) => {
-      const sessions = resolveVisibilityCommandSessions(element);
-      if (sessions.length === 0) return false;
-      let result: Awaited<ReturnType<HiddenSessionStore["unhideSessions"]>>;
+    vscode.commands.registerCommand("codexHistoryViewer.unhideSessions", (element?: unknown) => undoService.withMetadataRestoreScope(async scope => {
+      const candidates = getVisibilityCommandCandidates(element);
+      let result: Awaited<ReturnType<HiddenSessionStore["unhideSessions"]>> | undefined;
       try {
-        result = await hiddenSessionStore.unhideSessions(sessions);
+        result = await metadataMutationCoordinator.runExclusive(async () => {
+          const sessions = resolveVisibilityCommandSessions(candidates);
+          if (sessions.length === 0) return undefined;
+          const result = await hiddenSessionStore.unhideSessions(sessions);
+          undoService.captureMetadataRestoreSnapshots(scope, result.entries);
+          return result;
+        });
       } catch (error) {
         logger.debug(`sessionVisibility.unhide failed error=${sanitizeDebugError(error)}`);
         void vscode.window.showErrorMessage(t("sessionVisibility.unhideFailed"));
         return false;
       }
+      if (!result) return false;
       if (result.changed === 0) {
         void vscode.window.showInformationMessage(t("sessionVisibility.unhideNoop"));
         return false;
       }
       await refreshAfterVisibilityMutation();
       const removedEntries: HiddenSessionEntry[] = result.entries.map((entry) => ({ ...entry }));
-      pushUndoAction(t("undo.label.unhideSessions", result.changed), async () => {
-        await hiddenSessionStore.restore(removedEntries);
-        await refreshAfterVisibilityMutation();
-      }, undefined, { postUndoRefresh: "none" });
-      offerUndo(t("sessionVisibility.unhidden", result.changed, result.skipped));
+      const undoAction = pushMetadataRestoreUndo(scope, t("undo.label.unhideSessions", result.changed), removedEntries,
+        async entries => { await hiddenSessionStore.restore(entries.map(({ entry, location }) =>
+          ({ ...entry, fsPath: location.fsPath, cacheKey: location.cacheKey }))); }, refreshAfterVisibilityMutation, "none");
+      const message = t("sessionVisibility.unhidden", result.changed, result.skipped);
+      if (undoAction) offerUndo(message, undoAction);
+      else void vscode.window.showInformationMessage(message);
       return true;
-    }),
+    })),
   );
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand("codexHistoryViewer.deleteSessions", async (element?: unknown) => {
+  const deleteSelectedSessions = async (element?: unknown): Promise<void> => {
       if (historyProvider.isStartupElement(element)) return;
       // When an element is provided, prefer selection from the view it belongs to (avoid bulk-deleting from the wrong view).
       const viewSelection =
@@ -7912,125 +8242,122 @@ async function activateExtension(context: vscode.ExtensionContext, startup: View
           : resolveSelectionForElement(element) ?? [];
       if (viewSelection.some(node => historyProvider.isStartupElement(node))) return;
       const selection = element === undefined || viewSelection.length > 1 ? viewSelection : undefined;
-      const result = await deleteSessionsWithConfirmation({
-        element,
-        selection,
-        historyIndex: historyService.getIndex(),
-        config: getConfig(),
-        pinStore,
-        globalStorageUri: context.globalStorageUri,
-        refreshHistoryIndex: async () => {
-          const refresh = await historyService.refresh({ forceRebuildCache: false });
-          return refresh.coreInventoryComplete ? historyService.getIndex() : undefined;
+      const targets = selection?.length ? selection : element === undefined ? [] : [element];
+      const index = historyService.getIndex();
+      const getDeletionRows = (target: unknown, current: HistoryIndex): SessionSummary[] => {
+        if (isSessionNode(target)) return [target.session];
+        if (target instanceof DayNode || target instanceof MonthNode || target instanceof YearNode) {
+          return [...getDateNodeSessions(current, target)];
+        }
+        return [];
+      };
+      if (!targets.length) return;
+      const resolveSelection = (current: HistoryIndex): SessionSummary[] | undefined => {
+        const sessions = new Map<string, SessionSummary>();
+        for (const target of targets) {
+          if ((target instanceof DayNode || target instanceof MonthNode || target instanceof YearNode) &&
+              historyProvider.getOfficialDeletionDateSource(current, target) !== "codex") return undefined;
+          const rows = getDeletionRows(target, current);
+          if (!rows.length) return undefined;
+          for (const row of rows) {
+            const fsKey = normalizeFsPathKey(row.fsPath);
+            const latest = findSessionHistorySource(current, row.cacheKey);
+            if (!latest || latest.source !== "codex" || !isOfficialDeletionCandidate(latest) || latest.identityKey !== row.identityKey ||
+                normalizeFsPathKey(latest.fsPath) !== fsKey) return undefined;
+            sessions.set(fsKey, latest);
+          }
+        }
+        return [...sessions.values()];
+      };
+      if (!resolveSelection(index)?.length) {
+        void vscode.window.showErrorMessage(t("app.officialDelete.codexSelection"));
+        return;
+      }
+      let adoptedDeletionRefresh: {
+        config: CodexHistoryViewerConfig; index: HistoryIndex; verifyLocation?: () => Promise<void>;
+      } | undefined;
+      await deleteSessionsViaOfficialProvider({
+        source: "codex",
+        extensionVersion: getExtensionVersion(context.extension.packageJSON),
+        getConfig,
+        getIndex: () => historyService.getIndex(),
+        resolveSelection,
+        async refreshInventory(verifyLocation) {
+          const config = getConfig();
+          historyService.updateConfig(config);
+          adoptedDeletionRefresh = undefined;
+          const result = await historyService.refresh({
+            forceRebuildCache: false,
+            shouldStart: () => hasSameHistoryIndexConfig(config, getConfig()),
+            verifyBeforeAdoption: verifyLocation,
+          });
+          if (result.coreInventoryComplete && historyService.isCurrentIndexForConfig(config)) {
+            adoptedDeletionRefresh = { config, index: historyService.getIndex(), verifyLocation };
+            sessionReferenceReconciliationPending ||= result.presentationChanged || result.inventoryChanged;
+          }
+          return historyService.getIndex();
+        },
+        runSerialized: operation => enqueueHistoryOperation(async () => {
+          try {
+            await operation();
+          } finally {
+            const adopted = adoptedDeletionRefresh;
+            if (adopted) {
+              let locationCurrent = true;
+              try {
+                await adopted.verifyLocation?.();
+              } catch {
+                locationCurrent = false;
+              }
+              if (locationCurrent && adopted.index === historyService.getIndex() &&
+                  hasSameHistoryIndexConfig(adopted.config, getConfig()) && historyService.isCurrentIndexForConfig(adopted.config)) {
+                markAuthoritativeHistoryIndex(adopted.config);
+                try {
+                  // Only deletion reconciliation may update session references during this operation.
+                  await finalizeAdoptedHistoryIndex(adopted.config, codexAgentRunsActivationGeneration,
+                    { refreshStorage: true, deferSessionReferenceReconciliation: true });
+                } finally {
+                  refreshViews({ clearSearch: true, reloadProjectAssociations: true });
+                }
+              }
+            }
+          }
+        }),
+        async reconcile(verifyRemovedPaths) {
+          return metadataMutationCoordinator.runExclusive(async () => {
+            const deletedPaths = await verifyRemovedPaths();
+            if (!deletedPaths.length) return false;
+            undoService.markPermanentDeletion();
+            chatPanels.closeSessionsByFsPath(deletedPaths);
+            undoService.discardMetadataRestoreKeys(deletedPaths.map(fsPath => normalizeCacheKey(fsPath)));
+            let clean = true;
+            for (const write of [
+              () => pinStore.unpinMany(deletedPaths),
+              () => annotationStore.removeMany(deletedPaths),
+              () => hiddenSessionStore.removeMany(deletedPaths),
+              () => bookmarkStore.removeMany(deletedPaths),
+              () => chatOpenPositionStore.deleteMany(deletedPaths),
+            ]) {
+              try {
+                await write();
+              } catch {
+                clean = false;
+              }
+            }
+            return clean;
+          });
         },
       });
-      if (!result) return;
-
-      const deletedPaths = result.undoItems.map((x) => x.originalFsPath);
-      chatPanels.closeSessionsByFsPath(deletedPaths);
-      const removedMetadata = await metadataMutationCoordinator.runExclusive(async () => {
-        const previousAnnotations = new Map<string, { tags: string[]; note: string } | null>();
-        for (const fsPath of deletedPaths) {
-          const ann = annotationStore.get(fsPath);
-          previousAnnotations.set(normalizeCacheKey(fsPath), ann ? { tags: [...ann.tags], note: ann.note } : null);
-        }
-        await annotationStore.removeMany(deletedPaths);
-        const previousHiddenSessions = await hiddenSessionStore.removeMany(deletedPaths);
-        let previousBookmarks: BookmarkEntry[] = [];
-        try {
-          previousBookmarks = await bookmarkStore.removeMany(deletedPaths);
-        } catch (error) {
-          logger.debug(
-            formatDebugFields("bookmark deleteMany failed", {
-              count: deletedPaths.length,
-              error: sanitizeDebugError(error),
-            }),
-          );
-        }
-        return { previousAnnotations, previousHiddenSessions, previousBookmarks };
-      });
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("codexHistoryViewer.deleteSessions", async (element?: unknown) => {
+      if (deleteSessionsInProgress || codexSessionMoveInProgress) return;
+      deleteSessionsInProgress = true;
       try {
-        await chatOpenPositionStore.deleteMany(deletedPaths);
-      } catch (error) {
-        logger.debug(
-          formatDebugFields("chatOpenPosition deleteMany failed", {
-            count: deletedPaths.length,
-            error: sanitizeDebugError(error),
-          }),
-        );
+        await deleteSelectedSessions(element);
+      } finally {
+        deleteSessionsInProgress = false;
       }
-
-      if (result.undoItems.length > 0) {
-        pushUndoAction(
-          t("undo.label.delete", result.affected ?? result.deleted),
-          async () => {
-            const restoredPathKeys = new Set<string>();
-            let restoreFailed = 0;
-            for (const item of [...result.undoItems].reverse()) {
-              let prerequisitesAvailable = true;
-              for (const prerequisiteFsPath of item.restorePrerequisiteFsPaths ?? []) {
-                if (await pathExists(prerequisiteFsPath)) continue;
-                prerequisitesAvailable = false;
-                break;
-              }
-              if (!prerequisitesAvailable) {
-                restoreFailed += 1;
-                continue;
-              }
-              if (await pathExists(item.originalFsPath)) {
-                restoredPathKeys.add(normalizeCacheKey(item.originalFsPath));
-                continue;
-              }
-              if (!item.backupFsPath) {
-                restoreFailed += 1;
-                continue;
-              }
-              try {
-                await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(item.originalFsPath)));
-                await vscode.workspace.fs.copy(
-                  vscode.Uri.file(item.backupFsPath),
-                  vscode.Uri.file(item.originalFsPath),
-                  { overwrite: false },
-                );
-                restoredPathKeys.add(normalizeCacheKey(item.originalFsPath));
-              } catch {
-                restoreFailed += 1;
-              }
-            }
-
-            await metadataMutationCoordinator.runExclusive(async () => {
-              for (const fsPath of deletedPaths) {
-                if (!restoredPathKeys.has(normalizeCacheKey(fsPath))) continue;
-                const before = removedMetadata.previousAnnotations.get(normalizeCacheKey(fsPath)) ?? null;
-                if (!before) continue;
-                await annotationStore.set(fsPath, { tags: before.tags, note: before.note });
-              }
-              await bookmarkStore.restore(
-                removedMetadata.previousBookmarks.filter((entry) =>
-                  restoredPathKeys.has(entry.sessionCacheKey),
-                ),
-              );
-              await hiddenSessionStore.restore(
-                removedMetadata.previousHiddenSessions.filter((entry) =>
-                  restoredPathKeys.has(entry.cacheKey),
-                ),
-              );
-            });
-            if (restoreFailed > 0) {
-              void vscode.window.showErrorMessage(t("app.undoDeleteRestoreIncomplete", restoreFailed));
-            }
-          },
-          async (reason) => {
-            await cleanupDeletedSessionUndoBackups(result.undoItems, {
-              requireOriginalExists: reason === "undone",
-            });
-          },
-        );
-        offerUndo(t("app.deleteDone", result.deleted));
-      }
-
-      await refreshHistoryIndex(false);
-      refreshViews({ clearSearch: true, reloadProjectAssociations: true });
     }),
   );
 

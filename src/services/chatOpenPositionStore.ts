@@ -31,12 +31,13 @@ export class ChatOpenPositionStore {
     return this.entriesByKey.get(key)?.messageIndex;
   }
 
-  public async set(fsPath: string, messageIndex: number): Promise<void> {
+  public async set(fsPath: string, messageIndex: number, isCurrent?: () => boolean): Promise<void> {
     const entry = buildEntry(fsPath, messageIndex);
     if (!entry) return;
-    await this.runMutation(() => this.persist([
-      ...this.getAll().filter((item) => item.cacheKey !== entry.cacheKey), entry,
-    ]));
+    await this.runMutation(async () => {
+      if (isCurrent?.() === false) return;
+      await this.persist([...this.getAll().filter(item => item.cacheKey !== entry.cacheKey), entry]);
+    });
   }
 
   public async deleteMany(fsPaths: readonly string[]): Promise<void> {

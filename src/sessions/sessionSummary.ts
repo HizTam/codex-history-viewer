@@ -7,7 +7,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { extractClaudeTerminalOutput } from "../chat/claudeTerminalOutput";
 import { formatTimeHmInTimeZone, toYmdInTimeZone, ymdToString } from "../utils/dateUtils";
-import { normalizeCacheKey, statSafe } from "../utils/fsUtils";
+import { normalizeCacheKey, readFirstLineUtf8, statSafe } from "../utils/fsUtils";
 import {
   normalizeWhitespace,
   safeDisplayPath,
@@ -131,6 +131,17 @@ function extractCodexSessionMeta(obj: any, isFirstParsedRecord: boolean): Sessio
     ...(isFirstParsedRecord && payload.history_mode === "paginated" && obj.ordinal === 0 &&
       payload.history_base === undefined ? { codexStandaloneHistory: true as const } : {}),
   };
+}
+
+// A destructive operation requires a verifiable header, including any declared history base.
+export async function readCodexDeletionSessionMeta(fsPath: string): Promise<SessionMetaInfo> {
+  const line = await readFirstLineUtf8(fsPath);
+  const record = line ? JSON.parse(line) : undefined;
+  const meta = extractCodexSessionMeta(record, true);
+  if (!meta?.id || (record.payload.history_base != null && !meta.codexHistoryBase)) {
+    throw new Error("A Codex rollout header could not be verified for deletion.");
+  }
+  return meta;
 }
 
 function observeClaudeSessionMeta(meta: SessionMetaInfo, obj: any): void {

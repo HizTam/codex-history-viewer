@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { HistoryIndex, SessionSource, SessionSummary } from "../sessions/sessionTypes";
 import { isBoundedSessionIdentityKey } from "../sessions/sessionIdentity";
 import { normalizeCacheKey } from "../utils/fsUtils";
+import { MementoSnapshotCache } from "./mementoSnapshotCache";
 import type { SessionMetadataMutationCoordinator } from "./sessionMetadataMutationCoordinator";
 
 export interface HiddenSessionEntry {
@@ -31,32 +32,43 @@ export const MAX_HIDDEN_SESSIONS = 200_000;
 export class HiddenSessionStore implements vscode.Disposable {
   private readonly onDidChangeEmitter = new vscode.EventEmitter<void>();
   private mutationQueue: Promise<void> = Promise.resolve();
-  private cachedEntries: HiddenSessionEntry[] | null = null;
-  private cachedIdentityKeys = new Set<string>();
-  private cachedPathKeys = new Set<string>();
+  private readonly cache: MementoSnapshotCache<{
+    entries: HiddenSessionEntry[];
+    identityKeys: Set<string>;
+    pathKeys: Set<string>;
+  }>;
 
   public readonly onDidChange = this.onDidChangeEmitter.event;
 
   constructor(
-    private readonly memento: vscode.Memento,
+    memento: vscode.Memento,
     private readonly coordinator?: SessionMetadataMutationCoordinator,
-  ) {}
+  ) {
+    this.cache = new MementoSnapshotCache(memento, HIDDEN_SESSIONS_KEY, raw => {
+      const entries = Array.isArray(raw) && raw.length <= MAX_HIDDEN_SESSIONS ? compactHiddenSessions(raw) : [];
+      return {
+        entries,
+        identityKeys: new Set(entries.map(entry => entry.identityKey)),
+        pathKeys: new Set(entries.map(entry => entry.cacheKey)),
+      };
+    });
+  }
 
   public dispose(): void {
+    this.cache.invalidate();
     this.onDidChangeEmitter.dispose();
   }
 
   public getAll(): HiddenSessionEntry[] {
-    this.ensureCache();
-    return this.cachedEntries!.map((entry) => ({ ...entry }));
+    return this.cache.read().entries.map(entry => ({ ...entry }));
   }
 
   public isHidden(session: Pick<SessionSummary, "identityKey" | "cacheKey" | "fsPath">): boolean {
     const identityKey = String(session.identityKey ?? "").trim();
     const cacheKey = normalizeCacheKey(String(session.cacheKey || session.fsPath || ""));
-    this.ensureCache();
-    return (identityKey.length > 0 && this.cachedIdentityKeys.has(identityKey)) ||
-      (cacheKey.length > 0 && this.cachedPathKeys.has(cacheKey));
+    const { identityKeys, pathKeys } = this.cache.read();
+    return (identityKey.length > 0 && identityKeys.has(identityKey)) ||
+      (cacheKey.length > 0 && pathKeys.has(cacheKey));
   }
 
   public async hideSessions(sessions: readonly SessionSummary[]): Promise<HiddenSessionMutationResult> {
@@ -166,6 +178,7 @@ export class HiddenSessionStore implements vscode.Disposable {
   }
 
   public notifyChanged(): void {
+    this.cache.invalidate();
     this.onDidChangeEmitter.fire();
   }
 
@@ -211,22 +224,8 @@ export class HiddenSessionStore implements vscode.Disposable {
   }
 
   private async persist(entries: readonly HiddenSessionEntry[], options?: { notify?: boolean }): Promise<void> {
-    const compacted = compactHiddenSessions(entries);
-    await this.memento.update(HIDDEN_SESSIONS_KEY, compacted);
-    this.setCache(compacted);
+    await this.cache.write(compactHiddenSessions(entries));
     if (options?.notify !== false) this.onDidChangeEmitter.fire();
-  }
-
-  private ensureCache(): void {
-    if (this.cachedEntries) return;
-    const raw = this.memento.get<unknown>(HIDDEN_SESSIONS_KEY);
-    this.setCache(Array.isArray(raw) && raw.length <= MAX_HIDDEN_SESSIONS ? compactHiddenSessions(raw) : []);
-  }
-
-  private setCache(entries: readonly HiddenSessionEntry[]): void {
-    this.cachedEntries = entries.map((entry) => ({ ...entry }));
-    this.cachedIdentityKeys = new Set(this.cachedEntries.map((entry) => entry.identityKey));
-    this.cachedPathKeys = new Set(this.cachedEntries.map((entry) => entry.cacheKey));
   }
 
   private enqueueMutation<T>(mutation: () => Promise<T>): Promise<T> {

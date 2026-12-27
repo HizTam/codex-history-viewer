@@ -3,6 +3,7 @@ import type { HistoryIndex, SessionSource, SessionSummary } from "../sessions/se
 import { t } from "../i18n";
 import type { CodexAgentRelationKind } from "../agents/codexAgentRunsTypes";
 import { hasValidCliResumeSessionId } from "../cliResume/cliResumeValidation";
+import { isOfficialDeletionCandidate } from "../sessions/sessionMutationPolicy";
 
 // Node definitions used by TreeDataProviders.
 
@@ -478,7 +479,9 @@ function withSessionStateMarkers(base: string, session: SessionSummary, hidden: 
 }
 
 function withCliResumeIdMarker(base: string, session: SessionSummary): string {
-  return hasValidCliResumeSessionId(session) ? `${base}.cliResumeIdValid` : base;
+  if (!hasValidCliResumeSessionId(session)) return base;
+  const canDelete = session.source !== "codex" && isOfficialDeletionCandidate(session);
+  return `${base}.cliResumeIdValid${canDelete ? ".officialDelete" : ""}`;
 }
 
 export function missingPinnedLabel(): string {

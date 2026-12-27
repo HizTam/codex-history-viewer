@@ -59,7 +59,6 @@ export interface CodexHistoryViewerConfig {
   searchMaxResults: number;
   searchCaseSensitive: boolean;
   searchIndexToolContent: SearchIndexToolContent;
-  deleteUseTrash: boolean;
   resumeOpenTarget: "sidebar" | "panel";
   resumeCodexMethod: ResumeMethod;
   resumeClaudeMethod: ResumeMethod;
@@ -275,7 +274,6 @@ export function getConfig(): CodexHistoryViewerConfig {
     searchIndexToolContent: parseSearchIndexToolContent(
       cfg.get<string>("search.indexToolContent") ?? "toolCallsAndOutputs",
     ),
-    deleteUseTrash: cfg.get<boolean>("delete.useTrash") ?? true,
     resumeOpenTarget,
     resumeCodexMethod,
     resumeClaudeMethod,

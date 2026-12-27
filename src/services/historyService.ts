@@ -575,6 +575,17 @@ export class HistoryService {
     return this.index.byCacheKey.get(key);
   }
 
+  public resolveCurrentDisplayTitle(summary: SessionSummary): string {
+    const indexed = this.findByFsPath(summary.fsPath);
+    const session = indexed?.identityKey === summary.identityKey ? indexed : summary;
+    // A saved title change can precede publication of the next history index.
+    return resolveSessionDisplayTitle({
+      session,
+      titleSource: this.config.historyTitleSource,
+      customTitle: this.titleOverrideStore.getTitle(session),
+    }).displayTitle;
+  }
+
   public async resolveDisplaySummary(
     summary: SessionSummary,
     configSnapshot: CodexHistoryViewerConfig,
@@ -916,6 +927,7 @@ export class HistoryService {
   public refresh(options: {
     forceRebuildCache: boolean;
     shouldStart?: () => boolean;
+    verifyBeforeAdoption?: () => Promise<void>;
     performanceProbe?: PerformanceProbe;
   }): Promise<HistoryRefreshResult> {
     return this.enqueueOperation(() => {
@@ -1061,6 +1073,7 @@ export class HistoryService {
 
   private async refreshCore(options: {
     forceRebuildCache: boolean;
+    verifyBeforeAdoption?: () => Promise<void>;
     performanceProbe?: PerformanceProbe;
   }): Promise<HistoryRefreshResult> {
     const operation = this.captureOperationContext();
@@ -1117,12 +1130,13 @@ export class HistoryService {
       cachedEntries: normalizedCache.entries,
       performanceProbe: options.performanceProbe,
       reuseLogicalPreviews: cacheSource === "process",
-      publishStartupPreview: this.operationUsesSqlite && this.startupPreview && !this.cachePreparationError
+      publishStartupPreview: !options.verifyBeforeAdoption && this.operationUsesSqlite && this.startupPreview && !this.cachePreparationError
         ? summaries => {
             if (this.isOperationContextCurrent(operation)) this.publishStartupPreview(config, summaries);
           }
         : undefined,
     });
+    await options.verifyBeforeAdoption?.();
     if (!this.isOperationContextCurrent(operation) ||
         this.nativeRootPermissionsChanged(config, built.sourceInventoryStates.antigravity.allowedRoots)) throw new HistoryOperationSupersededError();
     if (!built.coreInventoryComplete) {

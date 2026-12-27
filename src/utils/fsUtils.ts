@@ -25,6 +25,14 @@ export async function statSafe(fsPath: string): Promise<{ mtimeMs: number; size:
   }
 }
 
+// Windows can update ctime when a binary is merely launched or a file is accessed.
+export async function readRegularFileStamp(fsPath: string): Promise<string> {
+  const stat = await fs.lstat(fsPath, { bigint: true });
+  if (!stat.isFile()) throw new Error("The expected path is not a regular file.");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs,
+    process.platform === "win32" ? stat.birthtimeNs : stat.ctimeNs].join(":");
+}
+
 export async function readFirstLineUtf8(fsPath: string, maxBytes = 512 * 1024): Promise<string | null> {
   if (isCompressedSessionFile(fsPath)) {
     const stream = createSessionReadStream(fsPath, { endByteOffset: maxBytes });

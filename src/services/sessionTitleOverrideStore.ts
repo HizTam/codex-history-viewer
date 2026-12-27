@@ -16,8 +16,13 @@ const MAX_CUSTOM_TITLE_LENGTH = 120;
 // Stores extension-local title overrides without changing source history files.
 export class SessionTitleOverrideStore {
   private readonly memento: vscode.Memento;
+  private readonly clearedVersions = new Map<string, Set<string>>();
 
-  constructor(memento: vscode.Memento, private readonly coordinator?: SessionMetadataMutationCoordinator) {
+  constructor(
+    memento: vscode.Memento,
+    private readonly coordinator?: SessionMetadataMutationCoordinator,
+    private readonly hasConfirmedVersion: () => boolean = () => false,
+  ) {
     this.memento = memento;
   }
 
@@ -53,6 +58,7 @@ export class SessionTitleOverrideStore {
       if (entry) entries.set(entry.key, entry);
     }
     await this.save(entries);
+    for (const entry of entries.values()) this.allowWrittenVersion(entry);
   }
 
   public async set(session: SessionSummary, title: string): Promise<void> {
@@ -69,12 +75,14 @@ export class SessionTitleOverrideStore {
     }
 
     const entries = this.getAllByKey();
-    entries.set(key, {
+    const entry = {
       key,
       title: normalized,
       updatedAt: Date.now(),
-    });
+    };
+    entries.set(key, entry);
     await this.save(entries);
+    this.allowWrittenVersion(entry);
   }
 
   public async clear(session: SessionSummary): Promise<boolean> {
@@ -85,21 +93,33 @@ export class SessionTitleOverrideStore {
     const key = resolveTitleOverrideKey(session);
     if (!key) return false;
     const entries = this.getAllByKey();
-    const changed = entries.delete(key);
-    if (changed) await this.save(entries);
-    return changed;
+    const previous = entries.get(key);
+    if (!previous) return false;
+    entries.delete(key);
+    await this.save(entries);
+    // VS Code can replay an earlier Memento value after a successful clear.
+    const cleared = this.clearedVersions.get(key) ?? new Set<string>();
+    cleared.add(titleVersion(previous));
+    this.clearedVersions.set(key, cleared);
+    return true;
   }
 
   private getAllByKey(): Map<string, SessionTitleOverride> {
     const raw = this.memento.get<unknown>(TITLE_OVERRIDE_KEY);
     if (!raw || typeof raw !== "object") return new Map();
 
+    const versioned = this.hasConfirmedVersion();
     const out = new Map<string, SessionTitleOverride>();
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
       const entry = sanitizeEntry(key, value);
-      if (entry) out.set(entry.key, entry);
+      if (entry && (versioned || !this.clearedVersions.get(entry.key)?.has(titleVersion(entry)))) out.set(entry.key, entry);
     }
     return out;
+  }
+
+  private allowWrittenVersion(entry: SessionTitleOverride): void {
+    const cleared = this.clearedVersions.get(entry.key);
+    if (cleared?.delete(titleVersion(entry)) && cleared.size === 0) this.clearedVersions.delete(entry.key);
   }
 
   private async save(entries: ReadonlyMap<string, SessionTitleOverride>): Promise<void> {
@@ -113,6 +133,10 @@ export class SessionTitleOverrideStore {
   private runMutation<T>(operation: () => Promise<T>): Promise<T> {
     return this.coordinator ? this.coordinator.runExclusive(operation) : operation();
   }
+}
+
+function titleVersion(entry: SessionTitleOverride): string {
+  return JSON.stringify([entry.title, entry.updatedAt]);
 }
 
 export function normalizeCustomTitle(value: unknown): string {

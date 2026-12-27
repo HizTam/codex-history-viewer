@@ -86,13 +86,13 @@ interface HistoryBoundary {
 
 type HistoryPlanSession = Pick<SessionSummary, "fsPath" | "cacheKey" | "source" | "meta">;
 
-interface Catalog {
-  byPath: ReadonlyMap<string, SessionSummary>;
-  byStorageRolloutId: ReadonlyMap<string, readonly SessionSummary[]>;
-  byThreadId: ReadonlyMap<string, readonly SessionSummary[]>;
+interface Catalog<T extends HistoryPlanSession = SessionSummary> {
+  byPath: ReadonlyMap<string, T>;
+  byStorageRolloutId: ReadonlyMap<string, readonly T[]>;
+  byThreadId: ReadonlyMap<string, readonly T[]>;
 }
 
-const catalogByInventory = new WeakMap<readonly SessionSummary[], Catalog>();
+const catalogByInventory = new WeakMap<readonly HistoryPlanSession[], Catalog<HistoryPlanSession>>();
 const rollbackProjectionCache = new Map<string, CodexRollbackProjection>();
 const MAX_ROLLBACK_CACHE_ENTRIES = 128;
 const MAX_CACHED_ROLLBACK_RANGES = 2_048;
@@ -193,7 +193,7 @@ export function findCodexHistoryParent(
 export async function resolveCodexLogicalHistoryPlan(
   leafFsPath: string,
   sessionInventory: readonly SessionSummary[] | undefined,
-  options: { verifyLeafHeader?: boolean; exactLeafPath?: boolean } = {},
+  options: { verifyLeafHeader?: boolean | "allowLegacy"; exactLeafPath?: boolean } = {},
 ): Promise<CodexLogicalHistoryPlan> {
   if (!options.exactLeafPath) leafFsPath = await resolveSessionFilePath(leafFsPath) ?? leafFsPath;
   const catalog = sessionInventory ? getOrBuildCatalog(sessionInventory) : buildCatalog([]);
@@ -204,9 +204,17 @@ export async function resolveCodexLogicalHistoryPlan(
       const fileStat = await statSessionFile(leafFsPath);
       const handle = isCompressedSessionFile(leafFsPath) ? undefined : await openSessionFileForRead(leafFsPath);
       let record: unknown;
-      try { record = handle ? await readFirstJsonRecord(handle, fileStat.size) : await readFirstCompressedRecord(leafFsPath); }
-      finally { await handle?.close(); }
+      try {
+        record = handle ? await readFirstJsonRecord(handle, fileStat.size) : await readFirstCompressedRecord(leafFsPath);
+      } catch (error) {
+        if (options.verifyLeafHeader !== "allowLegacy") throw error;
+        record = await readLegacyRecordAfterBlankLines(leafFsPath);
+      } finally {
+        await handle?.close();
+      }
       if (!isRecord(record) || record.type !== "session_meta" || !isRecord(record.payload)) {
+        if (options.verifyLeafHeader === "allowLegacy" && isRecord(record) && record.type !== "session_meta" &&
+            !leaf?.meta.codexHistoryBase) return physicalPlan(leafFsPath);
         return fallbackPlan(leafFsPath, "invalidBoundary");
       }
       const base = extractCodexHistoryBaseMetadata(record.payload, record.ordinal);
@@ -489,13 +497,13 @@ export async function collectCodexHistoryDependencies(
   return dependencies;
 }
 
-export function findCodexHistoryDeletionBlockers(
-  targets: readonly SessionSummary[],
-  sessionInventory: readonly SessionSummary[],
-): SessionSummary[] {
+export function findCodexHistoryDeletionBlockers<T extends HistoryPlanSession>(
+  targets: readonly T[],
+  sessionInventory: readonly T[],
+): T[] {
   const catalog = getOrBuildCatalog(sessionInventory);
   const targetKeys = new Set(targets.map((session) => session.cacheKey));
-  const blockers = new Map<string, SessionSummary>();
+  const blockers = new Map<string, T>();
   for (const child of sessionInventory) {
     const base = child.source === "codex" ? child.meta.codexHistoryBase : undefined;
     if (!base || targetKeys.has(child.cacheKey)) continue;
@@ -507,18 +515,18 @@ export function findCodexHistoryDeletionBlockers(
   return Array.from(blockers.values());
 }
 
-export interface CodexHistoryDeletionPlan {
-  readonly orderedTargets: readonly SessionSummary[];
+export interface CodexHistoryDeletionPlan<T extends HistoryPlanSession = SessionSummary> {
+  readonly orderedTargets: readonly T[];
   readonly dependencyKeysByTarget: ReadonlyMap<string, ReadonlySet<string>>;
   readonly restorePrerequisiteKeysByTarget: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
-export function planCodexHistoryDeletionTargets(
-  targets: readonly SessionSummary[],
-  sessionInventory: readonly SessionSummary[],
-): CodexHistoryDeletionPlan | undefined {
+export function planCodexHistoryDeletionTargets<T extends HistoryPlanSession>(
+  targets: readonly T[],
+  sessionInventory: readonly T[],
+): CodexHistoryDeletionPlan<T> | undefined {
   const catalog = getOrBuildCatalog(sessionInventory);
-  const targetByKey = new Map<string, SessionSummary>();
+  const targetByKey = new Map<string, T>();
   for (const target of targets) {
     if (!targetByKey.has(target.cacheKey)) targetByKey.set(target.cacheKey, target);
   }
@@ -553,7 +561,7 @@ export function planCodexHistoryDeletionTargets(
     .sort((left, right) =>
       (originalOrder.get(left.cacheKey) ?? 0) - (originalOrder.get(right.cacheKey) ?? 0),
     );
-  const ordered: SessionSummary[] = [];
+  const ordered: T[] = [];
   for (let index = 0; index < ready.length; index += 1) {
     const child = ready[index]!;
     ordered.push(child);
@@ -750,6 +758,23 @@ async function readFirstCompressedRecord(fsPath: string): Promise<unknown> {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
 }
 
+async function readLegacyRecordAfterBlankLines(fsPath: string): Promise<unknown> {
+  const lines = readJsonlLines(createSessionReadStream(fsPath, { endByteOffset: MAX_BOUNDARY_RECORD_BYTES }));
+  let skippedBlank = false;
+  for await (const line of lines) {
+    if (!line.trim()) {
+      skippedBlank = true;
+      continue;
+    }
+    if (!skippedBlank) break;
+    const record: unknown = JSON.parse(line);
+    if (isRecord(record) && record.type === "session_meta" &&
+        (!isRecord(record.payload) || record.payload.history_mode === "paginated" || record.payload.history_base != null)) break;
+    return record;
+  }
+  throw new CodexHistoryResolutionError("invalidBoundary");
+}
+
 async function validateCompressedBoundary(session: HistoryPlanSession, boundary: HistoryBoundary): Promise<void> {
   const first = await readFirstCompressedRecord(session.fsPath);
   const start = session.meta.codexHistoryBase?.firstOrdinal ?? 0;
@@ -836,10 +861,10 @@ async function readBytesExactly(
   return bytes;
 }
 
-function buildCatalog(sessionInventory: readonly SessionSummary[]): Catalog {
-  const byPath = new Map<string, SessionSummary>();
-  const byStorageRolloutId = new Map<string, SessionSummary[]>();
-  const byThreadId = new Map<string, SessionSummary[]>();
+function buildCatalog<T extends HistoryPlanSession>(sessionInventory: readonly T[]): Catalog<T> {
+  const byPath = new Map<string, T>();
+  const byStorageRolloutId = new Map<string, T[]>();
+  const byThreadId = new Map<string, T[]>();
   for (const session of sessionInventory) {
     if (session.source !== "codex") continue;
     byPath.set(session.cacheKey, session);
@@ -853,29 +878,29 @@ function buildCatalog(sessionInventory: readonly SessionSummary[]): Catalog {
   return { byPath, byStorageRolloutId, byThreadId };
 }
 
-function getOrBuildCatalog(sessionInventory: readonly SessionSummary[]): Catalog {
+function getOrBuildCatalog<T extends HistoryPlanSession>(sessionInventory: readonly T[]): Catalog<T> {
   const cached = catalogByInventory.get(sessionInventory);
-  if (cached) return cached;
+  if (cached) return cached as Catalog<T>;
   // Inventories are immutable snapshots; WeakMap ownership prevents stale catalogs from outliving them.
   const catalog = buildCatalog(sessionInventory);
   catalogByInventory.set(sessionInventory, catalog);
   return catalog;
 }
 
-function resolveCatalogCandidates(
-  catalog: Catalog,
+function resolveCatalogCandidates<T extends HistoryPlanSession>(
+  catalog: Catalog<T>,
   sourceRolloutId: string,
-): readonly SessionSummary[] {
+): readonly T[] {
   const storageMatches = catalog.byStorageRolloutId.get(sourceRolloutId) ?? [];
   return storageMatches.length > 0
     ? storageMatches
     : catalog.byThreadId.get(sourceRolloutId) ?? [];
 }
 
-function appendCatalogCandidate(
-  target: Map<string, SessionSummary[]>,
+function appendCatalogCandidate<T extends HistoryPlanSession>(
+  target: Map<string, T[]>,
   id: string,
-  session: SessionSummary,
+  session: T,
 ): void {
   if (!id) return;
   const bucket = target.get(id);

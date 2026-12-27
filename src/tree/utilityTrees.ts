@@ -123,13 +123,6 @@ export class ControlTreeDataProvider implements vscode.TreeDataProvider<UtilityN
         icon: new vscode.ThemeIcon("files"),
         command: { command: "codexHistoryViewer.cleanupHandoffs", title: "" },
       }),
-      makeAction({
-        id: "emptyTrash",
-        label: t("maintenance.action.emptyTrash"),
-        description: t("maintenance.action.emptyTrash.description"),
-        icon: new vscode.ThemeIcon("trash"),
-        command: { command: "codexHistoryViewer.emptyTrash", title: "" },
-      }),
     ];
   }
 }

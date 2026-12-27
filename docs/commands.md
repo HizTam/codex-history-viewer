@@ -25,9 +25,9 @@ File-based caching is the default. To opt in to SQLite on a compatible runtime, 
 | Rebuild Search Index | `codexHistoryViewer.rebuildSearchIndex` | Rebuilds only the local search index from source files, using the current cache backend. |
 | Remove Missing Pins | `codexHistoryViewer.cleanupMissingPins` | Removes pinned entries whose source files no longer exist. |
 | Delete Handoff Files | `codexHistoryViewer.cleanupHandoffs` | Deletes generated handoff files from extension global storage after confirmation. |
-| Empty Trash | `codexHistoryViewer.emptyTrash` | Clears internal trash/quarantine files and legacy cache/index generations after confirmation. Preserves the SQLite cache database and its WAL/SHM files. |
+| Delete Legacy Data | `codexHistoryViewer.deleteLegacyData` | Appears under **Open Settings > Maintenance** when eligible files left by earlier versions, obsolete caches, or stale temporary files exist. Shows counts by category and clears those files after confirmation. `codexHistoryViewer.emptyTrash` remains a hidden alias. |
 | Copy Path | `codexHistoryViewer.copyStatusPath` | Copies the selected Status view path or value to the clipboard. |
-| Undo Last Action | `codexHistoryViewer.undoLastAction` | Reverts the latest undoable operation. |
+| Undo Last Action | `codexHistoryViewer.undoLastAction` | Reverts the latest undoable operation up to the most recent permanent deletion. To revert an earlier operation, use **Undo** in its original notification if that operation remains available. A partial undo reports how many sessions were included. |
 
 ## History, Pinned, and Source Filters
 
@@ -144,8 +144,8 @@ Starting with 2.15.0, saving a search offers **Query only** or **Query and filte
 
 | Command (EN label) | Command ID | Description |
 | --- | --- | --- |
-| Move to Codex History | `codexHistoryViewer.restoreArchivedSession` | Restores selected archived Codex sessions back to normal Codex History. |
-| Move to Archive | `codexHistoryViewer.archiveSession` | Moves selected active Codex sessions to the Codex archive location. |
+| Move to Codex History | `codexHistoryViewer.restoreArchivedSession` | Unarchives verified sessions through the official Codex App Server in a trusted window. After the viewer confirms that the old file is gone, it closes the old tab. Reopen the session from normal History. |
+| Move to Archive | `codexHistoryViewer.archiveSession` | Moves selected active Codex sessions to the archive through the official Codex App Server. |
 
 ## File AI Change History
 
@@ -238,7 +238,7 @@ Tree context-menu targets follow these rules:
 | --- | --- | --- |
 | Single session | Resume actions, CLI resume-command preparation, **Handoff to Other AI**, **Session Information**, **Custom Title...** | Always operates on the explicitly right-clicked session. |
 | Multi-session | Open in a dedicated tab, open as Markdown, edit tags/note, export, pin/unpin, hide/unhide | Uses the same-view multi-selection when it contains the right-clicked row. Otherwise it operates on that row alone. |
-| Claude Code | Delete | Uses the same selection rule. Every target must be a Claude Code session. |
+| Codex only | Delete | Every target must be an eligible Codex session. |
 | Validated Codex multi-session | Move to Archive, Move to Codex History | Uses the same target rule as other multi-session actions, but rejects the whole selection unless every target is a Codex session in the required archive state. |
 
 Menu availability is based on the right-clicked row. Selections from History, Pinned, and Search are never combined.
@@ -247,7 +247,7 @@ Opening multiple sessions requires confirmation and opens at most the first 10 u
 | Command (EN label) | Command ID | Description |
 | --- | --- | --- |
 | Open Session in Dedicated Tab | `codexHistoryViewer.openSession` | Opens a selected session in a dedicated tab that is not replaced by later tree selections, or activates an existing matching session tab. |
-| Open Session as Markdown | `codexHistoryViewer.openSessionMarkdown` | Opens selected sessions as virtual Markdown transcript documents named `<session display title>.md`. No file is created unless the user explicitly saves one. |
+| Open Session as Markdown | `codexHistoryViewer.openSessionMarkdown` | Opens selected sessions as virtual Markdown transcript documents. Opening a transcript uses the current session title, including a custom title just saved or cleared. An existing tab for the same session can be reused when its title matches the current title. Use Save As to save a file. |
 | Copy Quick Prompt | `codexHistoryViewer.copyResumePrompt` | Copies a compact resume prompt from the selected session view. |
 | Copy Session ID | `codexHistoryViewer.copySessionId` | Copies the target session's validated resume ID. Available under **Session Information**. |
 | Copy Session File Path | `codexHistoryViewer.copySessionFilePath` | Copies the target session file's full path. Available under **Session Information**. |
@@ -262,11 +262,19 @@ Opening multiple sessions requires confirmation and opens at most the first 10 u
 | Unpin | `codexHistoryViewer.unpinSession` | Removes selected sessions from Pinned. |
 | Hide Sessions | `codexHistoryViewer.hideSessions` | Hides selected sessions from visible-only History, Pinned, and Search results without moving or deleting their source files. |
 | Show Sessions | `codexHistoryViewer.unhideSessions` | Makes selected hidden sessions visible again. Use the Hidden Only or All display target to select them. |
-| Delete | `codexHistoryViewer.deleteSessions` | Deletes selected Claude Code sessions, using the trash by default. A year, month, or day offers Delete when it contains Claude Code sessions only. |
+| Delete | `codexHistoryViewer.deleteSessions` | Permanently deletes verified Codex threads through the official App Server. Deleted history bypasses the trash and cannot be undone or restored. The confirmation reminds you to export any history you need as **Original Data** before deleting it. |
 | Custom Title... | `codexHistoryViewer.manageCustomTitle` | Opens the shared custom-title picker for setting or clearing a session title. |
 | Set Custom Title... | `codexHistoryViewer.setCustomTitle` | Sets an extension-local display title for the selected session. |
 | Clear Custom Title | `codexHistoryViewer.clearCustomTitle` | Removes the extension-local custom title from the selected session. |
 | Edit Session Tags/Note... | `codexHistoryViewer.editSessionAnnotation` | Edits tags and note annotations for the selected sessions. Multi-session direct editing applies the same tags and note to every target. |
+
+### Deleting sessions
+
+In 3.2.1, **Delete** is available for eligible Codex sessions in trusted workspaces. For a year, month, or day, every session in the group must be eligible and pass the current view filters. Deletion addresses the whole saved thread and requires the selected file to match the App Server's file. [Deletion safeguards](../SECURITY.md#official-history-deletion-and-codex-unarchive)
+
+If Codex is still writing history and the deletion check fails, wait for the write to finish, refresh the History list, and try again.
+
+Claude Code deletion is paused. A supported public command that this viewer can use to delete a single local conversation through the installed Claude Code CLI or VS Code extension could not be verified. The official Claude Agent SDK provides a deletion API. We did not include the SDK in the public VSIX because we could not confirm the terms for bundling and redistributing it. [Claude Agent SDK license and terms](https://code.claude.com/docs/en/agent-sdk/overview#license-and-terms)
 
 ### Transcript links
 
@@ -310,7 +318,11 @@ Recreate an existing handoff file to include this input; reusing a previously ge
 
 | Command (EN label) | Command ID | Description |
 | --- | --- | --- |
-| Export Sessions... | `codexHistoryViewer.exportSessions` | Exports selected original Codex/Claude Code data with metadata, sanitized Markdown, or metadata-only JSON. Native Antigravity databases cannot be exported. |
+| Export Sessions... | `codexHistoryViewer.exportSessions` | Opens a modal dialog that explains **Markdown**, **Original Data**, and **Metadata Only** for all supported sources. Markdown masks recognized sensitive text. Original Data preserves Codex and Claude Code history files and their metadata. For Antigravity, it exports an unmasked conversation JSONL. [Export masking details](../SECURITY.md#exported-files) |
+
+Markdown files use `<session-id>.md` in the source folder (`codex`, `claude`, or `antigravity`). Antigravity JSONL is saved as `antigravity/<session-id>.jsonl` for any selection. It starts with a versioned session header that includes the title and data-quality notices. Subsequent lines contain user and assistant messages. The title and messages can contain sensitive information. The original-data manifest lists the original Codex and Claude Code files.
+
+Exports from a year, month, or day group include the conversations shown by the current History filters. If a Codex conversation needs a history file outside that selection, Original Data skips that conversation and explains why. Selecting individual conversations allows Original Data to include their required history files.
 
 Original-data export preserves Codex `.jsonl.zst` histories. Markdown export reads compressed data with the bundled Zstandard decoder. [Decoder details](../SECURITY.md#compressed-codex-histories)
 

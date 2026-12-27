@@ -3,7 +3,7 @@
   "displayName": "%ext.displayName%",
   "description": "%ext.description%",
   "icon": "resources/extension-icon.png",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "publisher": "hiztam",
   "author": "HizTam",
   "license": "MIT",
@@ -669,7 +669,13 @@
       },
       {
         "command": "codexHistoryViewer.emptyTrash",
-        "title": "%cmd.emptyTrash%",
+        "title": "%cmd.deleteLegacyData%",
+        "category": "%cmd.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codexHistoryViewer.deleteLegacyData",
+        "title": "%cmd.deleteLegacyData%",
         "category": "%cmd.category%",
         "icon": "$(trash)"
       },
@@ -2657,6 +2663,14 @@
           "when": "false"
         },
         {
+          "command": "codexHistoryViewer.emptyTrash",
+          "when": "false"
+        },
+        {
+          "command": "codexHistoryViewer.deleteLegacyData",
+          "when": "false"
+        },
+        {
           "command": "codexHistoryViewer.ui.ja.showHistoryInsights",
           "when": "false"
         },
@@ -4480,34 +4494,34 @@
       "codexHistoryViewer.sessionInfoSubmenu.ja": [
         {
           "command": "codexHistoryViewer.ui.ja.copySessionId",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/",
           "group": "navigation@1"
         },
         {
           "command": "codexHistoryViewer.ui.ja.copySessionFilePath",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/",
           "group": "navigation@2"
         },
         {
           "command": "codexHistoryViewer.ui.ja.revealSessionFile",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/",
           "group": "navigation@3"
         }
       ],
       "codexHistoryViewer.sessionInfoSubmenu.en": [
         {
           "command": "codexHistoryViewer.ui.en.copySessionId",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/",
           "group": "navigation@1"
         },
         {
           "command": "codexHistoryViewer.ui.en.copySessionFilePath",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/",
           "group": "navigation@2"
         },
         {
           "command": "codexHistoryViewer.ui.en.revealSessionFile",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/",
           "group": "navigation@3"
         }
       ],
@@ -4519,37 +4533,37 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.createHandoffFile",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@2"
         },
         {
           "command": "codexHistoryViewer.ui.ja.copyHandoffPrompt",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@3"
         },
         {
           "command": "codexHistoryViewer.ui.ja.copyHandoffPath",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@3.5"
         },
         {
           "command": "codexHistoryViewer.ui.ja.openSessionHandoff",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@4"
         },
         {
           "command": "codexHistoryViewer.ui.ja.handoffToAntigravity",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid(?:\\.officialDelete)?)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1.2"
         },
         {
           "command": "codexHistoryViewer.ui.ja.handoffToCodex",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1.1"
         },
         {
           "command": "codexHistoryViewer.ui.ja.handoffToClaude",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1"
         }
       ],
@@ -4561,37 +4575,37 @@
         },
         {
           "command": "codexHistoryViewer.ui.en.createHandoffFile",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@2"
         },
         {
           "command": "codexHistoryViewer.ui.en.copyHandoffPrompt",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@3"
         },
         {
           "command": "codexHistoryViewer.ui.en.copyHandoffPath",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@3.5"
         },
         {
           "command": "codexHistoryViewer.ui.en.openSessionHandoff",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@4"
         },
         {
           "command": "codexHistoryViewer.ui.en.handoffToAntigravity",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid(?:\\.officialDelete)?)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1.2"
         },
         {
           "command": "codexHistoryViewer.ui.en.handoffToCodex",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1.1"
         },
         {
           "command": "codexHistoryViewer.ui.en.handoffToClaude",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled",
           "group": "navigation@1"
         }
       ],
@@ -5560,42 +5574,42 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.openSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@1"
         },
         {
           "command": "codexHistoryViewer.ui.en.openSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@1"
         },
         {
           "command": "codexHistoryViewer.ui.ja.openSessionMarkdown",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@2"
         },
         {
           "command": "codexHistoryViewer.ui.en.openSessionMarkdown",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@2"
         },
         {
           "submenu": "codexHistoryViewer.sessionInfoSubmenu.ja",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@3"
         },
         {
           "submenu": "codexHistoryViewer.sessionInfoSubmenu.en",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@3"
         },
         {
           "submenu": "codexHistoryViewer.handoffSubmenu.ja",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@0.5"
         },
         {
           "submenu": "codexHistoryViewer.handoffSubmenu.en",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && codexHistoryViewer.handoffEnabled && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && codexHistoryViewer.handoffEnabled && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@0.5"
         },
         {
@@ -5640,102 +5654,92 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.pinSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.pinSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.ja.unpinSession",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.unpinSession",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.ja.pinSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "inline"
         },
         {
           "command": "codexHistoryViewer.ui.en.pinSession",
-          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.session\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "inline"
         },
         {
           "command": "codexHistoryViewer.ui.ja.unpinSession",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang == 'ja')",
           "group": "inline"
         },
         {
           "command": "codexHistoryViewer.ui.en.unpinSession",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.sessionPinned\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem == codexHistoryViewer.sessionMissing) && (codexHistoryViewer.uiLang != 'ja')",
           "group": "inline"
         },
         {
           "command": "codexHistoryViewer.ui.ja.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.codex(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.codexOfficialDeletion$/) && isWorkspaceTrusted && (codexHistoryViewer.uiLang == 'ja')",
           "group": "2_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.codex(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.codexOfficialDeletion$/) && isWorkspaceTrusted && (codexHistoryViewer.uiLang != 'ja')",
           "group": "2_actions"
         },
         {
           "command": "codexHistoryViewer.ui.ja.hideSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_visibility@1"
         },
         {
           "command": "codexHistoryViewer.ui.en.hideSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_visibility@1"
         },
         {
           "command": "codexHistoryViewer.ui.ja.unhideSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?\\.hidden(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?\\.hidden(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_visibility@2"
         },
         {
           "command": "codexHistoryViewer.ui.en.unhideSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?\\.hidden(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?\\.hidden(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_visibility@2"
         },
         {
-          "command": "codexHistoryViewer.ui.ja.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.claudeOnly$/ && (codexHistoryViewer.uiLang == 'ja')",
-          "group": "2_actions"
-        },
-        {
-          "command": "codexHistoryViewer.ui.en.deleteSessions",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(day|month|year)\\.claudeOnly$/ && (codexHistoryViewer.uiLang != 'ja')",
-          "group": "2_actions"
-        },
-        {
           "command": "codexHistoryViewer.ui.ja.exportSessions",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.claudeOnly)?$/) && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.(?:codexOfficialDeletion|antigravityOfficialDeletion))?$/) && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.exportSessions",
-          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.claudeOnly)?$/) && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ || viewItem =~ /^codexHistoryViewer\\.(day|month|year)(?:\\.(?:codexOfficialDeletion|antigravityOfficialDeletion))?$/) && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.ja.manageCustomTitle",
-          "when": "(view == codexHistoryViewer.historyView || view == codexHistoryViewer.pinnedView) && viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "(view == codexHistoryViewer.historyView || view == codexHistoryViewer.pinnedView) && viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions@6"
         },
         {
           "command": "codexHistoryViewer.ui.en.manageCustomTitle",
-          "when": "(view == codexHistoryViewer.historyView || view == codexHistoryViewer.pinnedView) && viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "(view == codexHistoryViewer.historyView || view == codexHistoryViewer.pinnedView) && viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions@6"
         },
         {
@@ -5770,12 +5774,12 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.editSessionAnnotation",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang == 'ja')",
           "group": "1_actions"
         },
         {
           "command": "codexHistoryViewer.ui.en.editSessionAnnotation",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.(codex|claude|antigravity)(?:\\.codexAgentChild)?(?:\\.codexAgentParent)?(?:\\.codexAgentParentAvailable)?(?:\\.archived)?(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?(?:\\.officialDelete)?$/ && (codexHistoryViewer.uiLang != 'ja')",
           "group": "1_actions"
         },
         {
@@ -5790,22 +5794,22 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.resumeSessionInClaude",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && config.codexHistoryViewer.resume.claudeMethod != 'cli' && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid(?:\\.officialDelete)?)?$/ && config.codexHistoryViewer.resume.claudeMethod != 'cli' && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@0"
         },
         {
           "command": "codexHistoryViewer.ui.en.resumeSessionInClaude",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid)?$/ && config.codexHistoryViewer.resume.claudeMethod != 'cli' && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?(?:\\.cliResumeIdValid(?:\\.officialDelete)?)?$/ && config.codexHistoryViewer.resume.claudeMethod != 'cli' && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@0"
         },
         {
           "command": "codexHistoryViewer.ui.ja.resumeSessionInClaudeCli",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.claudeMethod == 'cli' || config.codexHistoryViewer.resume.claudeMethod == 'both') && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.claudeMethod == 'cli' || config.codexHistoryViewer.resume.claudeMethod == 'both') && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@0.1"
         },
         {
           "command": "codexHistoryViewer.ui.en.resumeSessionInClaudeCli",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.claudeMethod == 'cli' || config.codexHistoryViewer.resume.claudeMethod == 'both') && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.claude(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.claudeMethod == 'cli' || config.codexHistoryViewer.resume.claudeMethod == 'both') && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@0.1"
         },
         {
@@ -5815,22 +5819,22 @@
         },
         {
           "command": "codexHistoryViewer.ui.ja.resumeSessionInAntigravity",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && !remoteName && config.codexHistoryViewer.resume.antigravityMethod != 'cli' && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && !remoteName && config.codexHistoryViewer.resume.antigravityMethod != 'cli' && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@0"
         },
         {
           "command": "codexHistoryViewer.ui.en.resumeSessionInAntigravity",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && !remoteName && config.codexHistoryViewer.resume.antigravityMethod != 'cli' && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && !remoteName && config.codexHistoryViewer.resume.antigravityMethod != 'cli' && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@0"
         },
         {
           "command": "codexHistoryViewer.ui.ja.resumeSessionInAntigravityCli",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.antigravityMethod == 'cli' || config.codexHistoryViewer.resume.antigravityMethod == 'both') && (codexHistoryViewer.uiLang == 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.antigravityMethod == 'cli' || config.codexHistoryViewer.resume.antigravityMethod == 'both') && (codexHistoryViewer.uiLang == 'ja')",
           "group": "navigation@0.1"
         },
         {
           "command": "codexHistoryViewer.ui.en.resumeSessionInAntigravityCli",
-          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.antigravityMethod == 'cli' || config.codexHistoryViewer.resume.antigravityMethod == 'both') && (codexHistoryViewer.uiLang != 'ja')",
+          "when": "viewItem =~ /^codexHistoryViewer\\.(session|sessionPinned|searchSession|searchHit)\\.antigravity(?:\\.hidden)?(?:\\.customTitle)?\\.cliResumeIdValid(?:\\.officialDelete)?$/ && isWorkspaceTrusted && (config.codexHistoryViewer.resume.antigravityMethod == 'cli' || config.codexHistoryViewer.resume.antigravityMethod == 'both') && (codexHistoryViewer.uiLang != 'ja')",
           "group": "navigation@0.1"
         }
       ],
@@ -7052,13 +7056,6 @@
           "description": "%cfg.resumeClaudeMethod%",
           "scope": "application",
           "order": 122
-        },
-        "codexHistoryViewer.delete.useTrash": {
-          "type": "boolean",
-          "default": true,
-          "description": "%cfg.deleteUseTrash%",
-          "scope": "application",
-          "order": 130
         },
         "codexHistoryViewer.ui.language": {
           "type": "string",

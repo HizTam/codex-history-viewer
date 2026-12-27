@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mermaidYamlDependencyPlugin } from "./mermaid-yaml-dependency.mjs";
 import { rendererDependencyGuardPlugin } from "./renderer-dependency-guard.mjs";
+import { rendererGrammarReplacementPlugin } from "./renderer-grammar-replacements.mjs";
+import { verifyRendererRedistribution } from "./renderer-redistribution.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -23,7 +25,8 @@ const buildOptions = {
   metafile: true,
   plugins: [
     mermaidYamlDependencyPlugin(rootDir),
-    rendererDependencyGuardPlugin(rootDir, path.join(rootDir, "media", "chatViewShiki.bundle.js")),
+    rendererGrammarReplacementPlugin(rootDir),
+    rendererDependencyGuardPlugin(rootDir, path.join(rootDir, "media", "chatViewShiki.bundle.js"), verifyRendererRedistribution),
   ],
 };
 

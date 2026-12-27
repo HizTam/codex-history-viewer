@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.2.1] - 2026-12-27
+
+> **Codex history deletion**
+>
+> Codex history deletion, paused in 3.2.0, is available again through the official Codex App Server. It permanently removes the history without moving it to the trash. You cannot undo the deletion or restore the history. Export any history you need to keep as **Original Data** before deleting it.
+
+- Paused Claude Code deletion because a supported public command for this viewer to delete a single local conversation could not be verified.
+
+### Added
+
+- Open Antigravity conversations in a dedicated session tab or as Markdown.
+- Export Antigravity conversations as sanitized Markdown, metadata-only JSON, or unmasked JSONL using **Original Data**. The same option works for Antigravity-only selections and mixed selections with Codex or Claude Code.
+
+### Changed
+
+- **Move to Codex History** now unarchives sessions exclusively through the official Codex App Server.
+- The export dialog explains each format before opening the destination picker. Markdown exports group sessions by source, and generated Markdown and Antigravity JSONL files are named by session ID.
+- Replaced **Empty Trash** in the Management view with **Delete Legacy Data** under **Settings > Maintenance**. The action appears when it finds files it can remove, such as files set aside by earlier versions, old caches, or temporary files. It asks for confirmation before deleting them.
+
+### Fixed
+
+- In the Session Viewer for Codex, Claude Code, and Antigravity, HTTP and HTTPS URLs with an explicit port now link correctly when immediately followed by Japanese text.
+- Claude Code's `WebFetch` now shows the requested URL in compact tool cards.
+- Once Codex history deletion is confirmed, **Undo Last Action** stops at that deletion even if the Codex App Server reply is lost.
+- Fixed cases where delayed VS Code storage updates reverted recent pin changes.
+- Sessions can now be reopened from History or in a dedicated tab after being closed during startup restoration.
+- Markdown exports mask recognized quoted Unix paths and forward-slash Windows paths.
+
+### Security
+
+- Updated the VSIX packaging tool's `parse5` dependency to 8.1.1 to address [CVE-2026-133245](https://github.com/advisories/GHSA-wp8c-jm64-5g84).
+
 ## [3.2.0] - 2026-12-19
 
 > **Important changes to history import and Codex deletion**

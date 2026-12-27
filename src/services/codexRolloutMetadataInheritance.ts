@@ -195,12 +195,12 @@ export class CodexRolloutMetadataInheritance {
       const inheritedAnnotations = JSON.stringify(initialDestination.annotation) === JSON.stringify(destination)
         ? sourceMetadata.flatMap((source) => source.annotation ? [source.annotation] : []) : [];
       const nextAnnotations = beforeAnnotations.slice();
-      let annotationsChanged = false;
+      let inheritedAnnotation: SessionAnnotation | undefined;
       if (inheritedAnnotations.length > 0) {
         const note = (destination ?? inheritedAnnotations[0]!).note;
         const tags = normalizeSessionAnnotationTags([...(destination?.tags ?? []), ...inheritedAnnotations.flatMap((item) => item.tags)]);
         if (!isSameSessionAnnotationContent(destination, tags, note)) {
-          const annotation: SessionAnnotation = {
+          inheritedAnnotation = {
             fsPath: target.fsPath,
             cacheKey: target.cacheKey,
             note,
@@ -208,9 +208,8 @@ export class CodexRolloutMetadataInheritance {
             updatedAt: Date.now(),
           };
           const offset = nextAnnotations.findIndex((item) => item.cacheKey === target.cacheKey);
-          if (offset < 0) nextAnnotations.push(annotation);
-          else nextAnnotations[offset] = annotation;
-          annotationsChanged = true;
+          if (offset < 0) nextAnnotations.push(inheritedAnnotation);
+          else nextAnnotations[offset] = inheritedAnnotation;
         }
       }
       const existingBookmarkKeys = new Set(beforeBookmarks.map((bookmark) => bookmark.key));
@@ -225,9 +224,18 @@ export class CodexRolloutMetadataInheritance {
       const positionsChanged = nextPositions.length !== beforePositions.length;
       const rollback: Array<() => Promise<void>> = [];
       try {
-        if (annotationsChanged) {
-          rollback.push(() => this.annotations.replaceAll(beforeAnnotations, { notify: false }));
+        const savedAnnotation = inheritedAnnotation;
+        if (savedAnnotation) {
           await this.annotations.replaceAll(nextAnnotations, { notify: false });
+          rollback.push(async () => {
+            const latest = this.annotations.getAll();
+            const offset = latest.findIndex(item => item.cacheKey === savedAnnotation.cacheKey);
+            const current = latest[offset];
+            if (!current || current.updatedAt !== savedAnnotation.updatedAt ||
+              !isSameSessionAnnotationContent(current, savedAnnotation.tags, savedAnnotation.note)) return;
+            latest.splice(offset, 1, ...(destination ? [destination] : []));
+            await this.annotations.replaceAll(latest, { notify: false });
+          });
         }
         if (bookmarksChanged) {
           rollback.push(() => this.bookmarks.replaceAll(beforeBookmarks, { notify: false }));
@@ -254,9 +262,9 @@ export class CodexRolloutMetadataInheritance {
         if (rollbackFailed) throw new Error("Codex rollout metadata rollback failed.");
         throw error;
       }
-      if (annotationsChanged) this.annotations.notifyChanged();
+      if (inheritedAnnotation) this.annotations.notifyChanged();
       if (bookmarksChanged) this.bookmarks.notifyChanged();
-      return annotationsChanged || bookmarksChanged || positionsChanged ? "changed" : "unchanged";
+      return inheritedAnnotation || bookmarksChanged || positionsChanged ? "changed" : "unchanged";
     });
   }
 }

@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { HistoryIndex, SessionSummary } from "./sessionTypes";
 import { extractCodexRolloutIdFromPath, findCodexHistoryParent, type CodexLogicalHistoryPlan } from "./codexHistoryBase";
-import { normalizeCacheKey } from "../utils/fsUtils";
+import { normalizeCacheKey, normalizeFsPathKey } from "../utils/fsUtils";
 import { stableTextSha256 } from "../utils/stableTextHash";
 import { normalizeCodexForkThreadId, sanitizeCachedCodexForkMetadata } from "../branchMap/codexForkMetadata";
 
@@ -99,6 +99,22 @@ export function findSessionHistorySource(index: HistoryIndex, cacheKey: string):
     sourceLookupByInventory.set(inventory, lookup);
   }
   return lookup.get(cacheKey);
+}
+
+export function findSameSessionHistorySource(
+  index: HistoryIndex,
+  requested: Pick<SessionSummary, "fsPath" | "source" | "identityKey">,
+): SessionSummary | undefined {
+  if (typeof requested.fsPath !== "string" || typeof requested.identityKey !== "string" || !requested.identityKey) return undefined;
+  const current = findSessionHistorySource(index, normalizeCacheKey(requested.fsPath));
+  return current && current.identityKey === requested.identityKey && current.source === requested.source &&
+    isSameSessionHistoryPath(current.source, current.fsPath, requested.fsPath) ? current : undefined;
+}
+
+export function isSameSessionHistoryPath(source: SessionSummary["source"] | undefined, left: string, right: string): boolean {
+  // Only Codex's plain and compressed representations have a shared cache key.
+  return normalizeFsPathKey(left) === normalizeFsPathKey(right) ||
+    (source === "codex" && normalizeCacheKey(left) === normalizeCacheKey(right));
 }
 
 export function isSameCodexRolloutConversation(left: SessionSummary, right: SessionSummary): boolean {

@@ -73,8 +73,8 @@ export class BookmarkStore implements vscode.Disposable {
     return new Set(this.getAll().filter((entry) => candidateKeys.has(entry.key)).map((entry) => entry.key));
   }
 
-  public async toggle(target: BookmarkTarget): Promise<boolean> {
-    return this.runMutation(() => this.toggleUncoordinated(target));
+  public async toggle(target: BookmarkTarget, isCurrent?: () => boolean): Promise<boolean> {
+    return this.runMutation(async () => isCurrent?.() === false ? false : this.toggleUncoordinated(target));
   }
 
   private async toggleUncoordinated(target: BookmarkTarget): Promise<boolean> {

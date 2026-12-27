@@ -12,3 +12,6 @@
 
 # Keep the vendored KaTeX distribution byte-identical to the npm package.
 media/vendor/katex/** -text
+
+# Keep the reviewed HashiCorp grammar sources identical on Windows checkouts.
+resources/licenses/hashicorp-syntax/source/*.yml text eol=lf

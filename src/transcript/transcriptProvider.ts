@@ -20,6 +20,15 @@ export type TranscriptPresentation = TranscriptRenderResult & {
   readonly codexThreadFileOpener?: SessionFileOpener;
 };
 
+type TranscriptOpenOptions = {
+  preview: boolean;
+  revealMessageIndex?: number;
+  isRequestCurrent?: () => boolean;
+  codexThreadAccess?: CodexThreadNavigationAccess;
+};
+
+const TEXT_UPDATE_TIMEOUT_MS = 2_000;
+
 // TextDocumentContentProvider that exposes a JSONL session as a Markdown transcript.
 export class TranscriptContentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
   public readonly scheme = "codex-history-viewer";
@@ -31,6 +40,8 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
   public readonly onDidChange = this.onDidChangeEmitter.event;
 
   private readonly cache = new Map<string, TranscriptPresentation>();
+  private readonly pendingDocuments = new Map<string, TranscriptPresentation>();
+  private readonly pendingOpens = new Map<string, { completion: Promise<void>; cancellation: AbortController }>();
 
   constructor(
     historyService: HistoryService,
@@ -47,76 +58,125 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
     if (!session) return "";
 
     const key = normalizeCacheKey(session.fsPath);
-    const cached = this.cache.get(key);
+    const uriKey = uri.toString();
+    const cached = this.pendingDocuments.get(uriKey) ?? this.cache.get(key);
     if (cached) return cached.content;
 
     const rendered = await this.renderSession(session);
+    if (this.resolveSessionFromUri(uri)?.identityKey !== session.identityKey) return "";
+    const current = this.pendingDocuments.get(uriKey) ?? this.cache.get(key);
+    if (current) return current.content;
     this.cache.set(key, rendered);
     return rendered.content;
   }
 
   public async openSessionTranscript(
     session: SessionSummary,
-    options: { preview: boolean; revealMessageIndex?: number; isRequestCurrent?: () => boolean; codexThreadAccess?: CodexThreadNavigationAccess } = { preview: true },
+    options: TranscriptOpenOptions = { preview: true },
   ): Promise<void> {
+    const key = normalizeCacheKey(session.fsPath);
+    const previous = this.pendingOpens.get(key);
+    previous?.cancellation.abort();
+    const cancellation = new AbortController();
+    const completion = (previous?.completion ?? Promise.resolve()).then(() =>
+      this.openTranscript(session, key, options, cancellation.signal),
+    );
+    this.pendingOpens.set(key, { completion, cancellation });
     try {
-      const uri = this.resolveOpenUri(session);
-      const key = normalizeCacheKey(session.fsPath);
+      await completion;
+    } finally {
+      if (this.pendingOpens.get(key)?.completion === completion) {
+        this.pendingOpens.delete(key);
+        this.releaseUnusedCache(key);
+      }
+    }
+  }
+
+  private async openTranscript(
+    session: SessionSummary,
+    key: string,
+    options: TranscriptOpenOptions,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const isCurrent = () => !signal.aborted && options.isRequestCurrent?.() !== false;
+    if (!isCurrent()) return;
+    try {
       const access = options.codexThreadAccess;
       const opener = access?.openFile ?? (this.cache.get(key)?.codexThreadFileOpener
         ? createCodexThreadFileOpener(() => this.historyService.getIndex(), getConfig) : undefined);
       const rendered = await this.renderSession(session, opener, access?.threadId);
-      if (options.isRequestCurrent?.() === false) return;
-      const existing = this.cache.get(key);
-      const alreadyOpen = vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString());
-      if (!alreadyOpen) this.cache.set(key, rendered);
+      if (!isCurrent()) return;
+      const uri = this.resolveOpenUri(session, key);
+      const uriKey = uri.toString();
+      const alreadyOpen = vscode.workspace.textDocuments.some(document => document.uri.toString() === uriKey);
+      if (!alreadyOpen) this.pendingDocuments.set(uriKey, rendered);
 
-      let doc: vscode.TextDocument;
-      let accepted = false;
       try {
-        doc = await vscode.workspace.openTextDocument(uri);
-        if (options.isRequestCurrent?.() === false) return;
+        const doc = await vscode.workspace.openTextDocument(uri);
+        if (!isCurrent()) return;
         const verified = access ? await access.verify()
           : !opener || await verifyCodexThreadFiles(opener, session.fsPath);
         if (!verified) {
-          if (options.isRequestCurrent?.() !== false) void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
+          if (isCurrent()) void vscode.window.showInformationMessage(t("chat.codexThread.unavailable"));
           return;
         }
-        if (options.isRequestCurrent?.() === false) return;
+        if (!isCurrent() || uri.path !== this.resolveDisplayPath(session)) return;
+        const editor = await vscode.window.showTextDocument(doc, {
+          preview: options.preview,
+          preserveFocus: options.preview,
+        });
+        // Showing the target can change focus away from a Codex link's source editor.
+        if (signal.aborted || doc.isClosed || uri.path !== this.resolveDisplayPath(session)) return;
         this.cache.set(key, rendered);
-        if (alreadyOpen) this.onDidChangeEmitter.fire(uri);
-        accepted = true;
-      } finally {
-        if (!alreadyOpen && !accepted && this.cache.get(key) === rendered) {
-          if (existing) this.cache.set(key, existing);
-          else this.cache.delete(key);
+        for (const document of vscode.workspace.textDocuments) {
+          if (!document.isClosed && (alreadyOpen || document.uri.toString() !== uriKey) && this.matchesSession(document.uri, key)) {
+            this.onDidChangeEmitter.fire(document.uri);
+          }
         }
-      }
-      const editor = await vscode.window.showTextDocument(doc, {
-        preview: options.preview,
-        preserveFocus: options.preview,
-      });
-      if (doc.languageId !== "markdown") {
-        await vscode.languages.setTextDocumentLanguage(doc, "markdown");
-      }
-
-      if (options.revealMessageIndex) {
-        const line = rendered.messageLineMap.get(options.revealMessageIndex);
+        if (doc.languageId !== "markdown") await vscode.languages.setTextDocumentLanguage(doc, "markdown");
+        const line = options.revealMessageIndex ? rendered.messageLineMap.get(options.revealMessageIndex) : undefined;
         if (typeof line === "number") {
+          const isReady = await this.waitForTextUpdate(doc, rendered, signal);
+          if (!isReady || signal.aborted || doc.isClosed) return;
           const pos = new vscode.Position(Math.max(0, line - 1), 0);
           editor.selection = new vscode.Selection(pos, pos);
           await editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
         }
+      } finally {
+        if (!alreadyOpen) this.pendingDocuments.delete(uriKey);
       }
     } catch {
-      void vscode.window.showErrorMessage(t("app.openSessionFailed"));
+      if (!signal.aborted) void vscode.window.showErrorMessage(t("app.openSessionFailed"));
     }
+  }
+
+  private async waitForTextUpdate(document: vscode.TextDocument, rendered: TranscriptPresentation, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted || document.isClosed) return false;
+    if (this.getCurrentPresentation(document) === rendered) return true;
+    return new Promise<boolean>(resolve => {
+      const finish = (ready: boolean): void => {
+        clearTimeout(timeout);
+        changed.dispose();
+        closed.dispose();
+        signal.removeEventListener("abort", cancel);
+        resolve(ready);
+      };
+      const cancel = () => finish(false);
+      const changed = vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document === document && this.getCurrentPresentation(document) === rendered) finish(true);
+      });
+      const closed = vscode.workspace.onDidCloseTextDocument(closing => {
+        if (closing === document) cancel();
+      });
+      const timeout = setTimeout(cancel, TEXT_UPDATE_TIMEOUT_MS);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
   }
 
   public releaseDocument(uri: vscode.Uri): void {
     if (!isTranscriptDocumentUri(uri, this.scheme)) return;
     const fsPath = getSessionFsPathFromUri(uri);
-    if (fsPath) this.cache.delete(normalizeCacheKey(fsPath));
+    if (fsPath) this.releaseUnusedCache(normalizeCacheKey(fsPath), uri.toString());
   }
 
   public async openCodexThreadFromDocument(request: unknown): Promise<void> {
@@ -159,7 +219,10 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
   }
 
   public dispose(): void {
+    for (const request of this.pendingOpens.values()) request.cancellation.abort();
     this.cache.clear();
+    this.pendingDocuments.clear();
+    this.pendingOpens.clear();
     this.onDidChangeEmitter.dispose();
   }
 
@@ -190,18 +253,31 @@ export class TranscriptContentProvider implements vscode.TextDocumentContentProv
     return { ...result, fsPath: session.fsPath, content: prepared.content, threadLinks: prepared.links, codexThreadFileOpener: openFile };
   }
 
-  private resolveOpenUri(session: SessionSummary): vscode.Uri {
-    const sessionKey = normalizeCacheKey(session.fsPath);
-    const existingDocument = vscode.workspace.textDocuments.find((document) => {
-      if (!isTranscriptDocumentUri(document.uri, this.scheme)) return false;
-      const fsPath = getSessionFsPathFromUri(document.uri);
-      return fsPath ? normalizeCacheKey(fsPath) === sessionKey : false;
-    });
+  private resolveDisplayPath(session: SessionSummary): string {
+    return `/${buildTranscriptDocumentFileName(this.historyService.resolveCurrentDisplayTitle(session))}`;
+  }
+
+  private resolveOpenUri(session: SessionSummary, key: string): vscode.Uri {
+    const displayPath = this.resolveDisplayPath(session);
+    const existingDocument = vscode.workspace.textDocuments.find(document => !document.isClosed &&
+      document.uri.path === displayPath && this.matchesSession(document.uri, key));
     if (existingDocument) return existingDocument.uri;
 
     const query = new URLSearchParams({ fsPath: session.fsPath }).toString();
-    const fileName = buildTranscriptDocumentFileName(session.displayTitle);
-    return vscode.Uri.from({ scheme: this.scheme, path: `/${fileName}`, query });
+    return vscode.Uri.from({ scheme: this.scheme, path: displayPath, query });
+  }
+
+  private matchesSession(uri: vscode.Uri, key: string): boolean {
+    if (!isTranscriptDocumentUri(uri, this.scheme)) return false;
+    const fsPath = getSessionFsPathFromUri(uri);
+    return fsPath !== null && normalizeCacheKey(fsPath) === key;
+  }
+
+  private releaseUnusedCache(key: string, closingUri?: string): void {
+    if (this.pendingOpens.has(key)) return;
+    if (vscode.workspace.textDocuments.some(document => !document.isClosed && document.uri.toString() !== closingUri &&
+      this.matchesSession(document.uri, key))) return;
+    this.cache.delete(key);
   }
 
   private resolveSessionFromUri(uri: vscode.Uri): SessionSummary | undefined {

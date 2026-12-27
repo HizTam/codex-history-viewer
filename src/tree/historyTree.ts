@@ -27,8 +27,8 @@ import {
   getDateNodeSessions,
   toTreeItemContextValue,
 } from "./treeNodes";
-import type { SessionSourceFilter, SessionSummary } from "../sessions/sessionTypes";
-import { isClaudeDeletionCandidate } from "../sessions/sessionMutationPolicy";
+import type { HistoryIndex, SessionSourceFilter, SessionSummary } from "../sessions/sessionTypes";
+import { isOfficialDeletionCandidate } from "../sessions/sessionMutationPolicy";
 import {
   archiveLocationFromHistoryDisplayTarget,
   historyDisplayTargetFromArchiveLocation,
@@ -475,6 +475,10 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
     );
   }
 
+  public getVisibleDateGroupSessions(index: HistoryIndex, node: DayNode | MonthNode | YearNode): SessionSummary[] {
+    return [...getDateNodeSessions(index, node)].filter(session => this.matchesSession(session));
+  }
+
   private matchesSessionWithoutDate(session: SessionSummary): boolean {
     if (this.hideCodexMetadataOnly && session.source === "codex" && session.codexMetadataOnly === true &&
         isSourceInventoryComplete((this.startupIndex ?? this.historyService.getIndex()).sourceInventoryStates, "codex", this.getConfigSnapshot())) return false;
@@ -525,18 +529,21 @@ export class HistoryTreeDataProvider implements vscode.TreeDataProvider<TreeNode
     return shouldFilterSessions || this.startupIndex ? this.buildFilteredEmptyNodes() : nodes;
   }
 
+  public getOfficialDeletionDateSource(index: HistoryIndex, element: YearNode | MonthNode | DayNode): SessionSummary["source"] | undefined {
+    const sessions = [...getDateNodeSessions(index, element)];
+    const source = sessions[0]?.source;
+    if (source &&
+      isSourceInventoryComplete(index.sourceInventoryStates, source, this.getConfigSnapshot()) &&
+      sessions.every(session => session.source === source && isOfficialDeletionCandidate(session) && this.matchesSession(session))) return source;
+  }
+
   private getContextValue(element: TreeNode): string {
     if (this.isStartupElement(element)) return "codexHistoryViewer.startupHistory";
     const contextValue = toTreeItemContextValue(element);
     if (element instanceof YearNode || element instanceof MonthNode || element instanceof DayNode) {
       const index = this.historyService.getIndex();
-      if (!isSourceInventoryComplete(index.sourceInventoryStates, "claude", this.getConfigSnapshot())) return contextValue;
-      let hasClaude = false;
-      for (const session of getDateNodeSessions(index, element)) {
-        if (!isClaudeDeletionCandidate(session)) return contextValue;
-        hasClaude = true;
-      }
-      if (hasClaude) return `${contextValue}.claudeOnly`;
+      const source = this.getOfficialDeletionDateSource(index, element);
+      if (source) return `${contextValue}.${source}OfficialDeletion`;
     }
     return contextValue;
   }

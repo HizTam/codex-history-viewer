@@ -15,6 +15,8 @@ export interface SessionDiscoveryOptions {
   includeCodex: boolean;
   includeCodexArchived: boolean;
   includeCodexCompressed?: boolean;
+  strictCodexInventory?: boolean;
+  beforeReadCodexDirectory?: (fsPath: string) => Promise<void>;
   includeClaude: boolean;
   antigravityRoots?: readonly string[];
   includeAntigravity?: boolean;
@@ -71,11 +73,14 @@ async function discoverCoreSessionFiles(options: SessionDiscoveryOptions) {
   const results: DiscoveredSessionFile[] = [];
   const seen = new Set<string>();
   let failureCount = 0;
+  const codexCollector = (rootPath: string, probe?: PerformanceProbe) =>
+    collectCodexSessionFiles(rootPath, probe, options.strictCodexInventory === true, options.beforeReadCodexDirectory);
 
   const pushUnique = (file: DiscoveredSessionFile): void => {
     if (file.source === "codex" && isCompressedSessionFile(file.fsPath) && options.includeCodexCompressed !== true) return;
     const normalized = path.normalize(file.fsPath);
-    const key = file.source === "antigravity" && process.platform !== "win32" ? normalized : normalized.toLowerCase();
+    const strictCodex = file.source === "codex" && options.strictCodexInventory === true;
+    const key = strictCodex || (file.source === "antigravity" && process.platform !== "win32") ? normalized : normalized.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     results.push(file);
@@ -84,7 +89,7 @@ async function discoverCoreSessionFiles(options: SessionDiscoveryOptions) {
   if (options.includeCodex) {
     const collected = await collectExistingRoot(
       options.codexRoot,
-      collectCodexSessionFiles,
+      codexCollector,
       options.performanceProbe,
     );
     failureCount += collected.failureCount;
@@ -102,7 +107,7 @@ async function discoverCoreSessionFiles(options: SessionDiscoveryOptions) {
   if (options.includeCodexArchived) {
     const collected = await collectExistingRoot(
       options.codexArchivedRoot,
-      collectCodexSessionFiles,
+      codexCollector,
       options.performanceProbe,
     );
     failureCount += collected.failureCount;
@@ -156,6 +161,8 @@ async function collectExistingRoot(
 async function collectCodexSessionFiles(
   codexRoot: string,
   performanceProbe?: PerformanceProbe,
+  strictInventory = false,
+  beforeReadDirectory?: (fsPath: string) => Promise<void>,
 ): Promise<SessionFileCollection> {
   const results: string[] = [];
   const stack: string[] = [codexRoot];
@@ -168,6 +175,7 @@ async function collectCodexSessionFiles(
     let entries: Dirent[];
     try {
       performanceProbe?.add("discoveryDirectoryCount");
+      if (beforeReadDirectory) await beforeReadDirectory(dir);
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
       failureCount += 1;
@@ -178,13 +186,17 @@ async function collectCodexSessionFiles(
     const plainNames = new Set(entries.filter(ent => ent.isFile()).map(ent => ent.name));
     for (const ent of entries) {
       const full = path.join(dir, ent.name);
+      if (strictInventory && ent.isSymbolicLink()) {
+        failureCount += 1;
+        continue;
+      }
       if (ent.isDirectory()) {
         stack.push(full);
         continue;
       }
       if (!ent.isFile()) continue;
       if (!ent.name.startsWith("rollout-") || !isSessionFile(ent.name)) continue;
-      if (isCompressedSessionFile(ent.name) && plainNames.has(uncompressedSessionPath(ent.name))) continue;
+      if (!strictInventory && isCompressedSessionFile(ent.name) && plainNames.has(uncompressedSessionPath(ent.name))) continue;
       results.push(full);
     }
   }

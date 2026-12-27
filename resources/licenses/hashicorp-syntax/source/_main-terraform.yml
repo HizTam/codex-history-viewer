@@ -1,0 +1,436 @@
+# Copyright (c) HashiCorp, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+patterns:
+  - include: "#comments"
+  - include: "#attribute_definition"
+  - include: "#block"
+  - include: "#expressions"
+repository:
+  char_escapes:
+    match: \\[nrt"\\]|\\u(\h{8}|\h{4})
+    comment: Character Escapes
+    name: constant.character.escape.hcl
+  comma:
+    match: \,
+    comment: Commas - used in certain expressions
+    name: punctuation.separator.hcl
+  language_constants:
+    match: \b(true|false|null)\b
+    comment: Language Constants
+    name: constant.language.hcl
+  local_identifiers:
+    match: \b(?!null|false|true)[[:alpha:]][[:alnum:]_-]*\b
+    comment: Local Identifiers
+    name: variable.other.readwrite.hcl
+  hcl_type_keywords:
+    match: \b(any|string|number|bool|list|set|map|tuple|object)\b
+    comment: Type keywords known to HCL.
+    name: storage.type.hcl
+  comments:
+    patterns:
+      - include: "#hash_line_comments"
+      - include: "#double_slash_line_comments"
+      - include: "#block_inline_comments"
+  hash_line_comments:
+    name: comment.line.number-sign.hcl
+    comment: "Line comments start with # sequence and end with the next newline
+      sequence. A line comment is considered equivalent to a newline sequence"
+    begin: "#"
+    end: $\n?
+    captures:
+      "0":
+        name: punctuation.definition.comment.hcl
+  double_slash_line_comments:
+    name: comment.line.double-slash.hcl
+    comment: Line comments start with // sequence and end with the next newline
+      sequence. A line comment is considered equivalent to a newline sequence
+    begin: //
+    captures:
+      "0":
+        name: punctuation.definition.comment.hcl
+    end: $\n?
+  block_inline_comments:
+    name: comment.block.hcl
+    comment: Inline comments start with the /* sequence and end with the */
+      sequence, and may have any characters within except the ending sequence.
+      An inline comment is considered equivalent to a whitespace sequence
+    begin: /\*
+    captures:
+      "0":
+        name: punctuation.definition.comment.hcl
+    end: \*/
+  attribute_definition:
+    match: (\()?(\b(?!null\b|false\b|true\b)[[:alpha:]][[:alnum:]_-]*)(\))?\s*(\=(?!\=|\>))\s*
+    comment: Identifier "=" with optional parens
+    name: variable.declaration.hcl
+    captures:
+      "1":
+        name: punctuation.section.parens.begin.hcl
+      "2":
+        name: variable.other.readwrite.hcl
+      "3":
+        name: punctuation.section.parens.end.hcl
+      "4":
+        name: keyword.operator.assignment.hcl
+  block:
+    name: meta.block.hcl
+    comment: This will match HCL blocks like `thing1 "one" "two" {` or `thing2 {`
+    begin: ([\w][\-\w]*)(([^\S\r\n]*([\w][\-_\w]*|\"[^\"\r\n]*\"))*)[^\S\r\n]*(\{)
+    beginCaptures:
+      "1":
+        patterns:
+          - match: \b(?!null|false|true)[[:alpha:]][[:alnum:]_-]*\b
+            comment: Block type
+            name: entity.name.type.hcl
+      "2":
+        patterns:
+          - name: variable.other.enummember.hcl
+            comment: Block label (String Literal)
+            match: '\"[^\"\r\n]*\"'
+          - name: variable.other.enummember.hcl
+            comment: Block label (Identifier)
+            match: "[[:alpha:]][[:alnum:]_-]*"
+      "5":
+        name: punctuation.section.block.begin.hcl
+    end: \}
+    endCaptures:
+      "0":
+        name: punctuation.section.block.end.hcl
+    patterns:
+      - include: "#comments"
+      - include: "#attribute_definition"
+      - include: "#expressions"
+      # Order is important and blocks should be last
+      - include: "#block"
+  expressions:
+    patterns:
+      - include: "#literal_values"
+      - include: "#operators"
+      - include: "#tuple_for_expression"
+      - include: "#object_for_expression"
+      - include: "#brackets"
+      - include: "#objects"
+      - include: "#attribute_access"
+      - include: "#attribute_splat"
+      - include: "#functions"
+      - include: "#parens"
+  literal_values:
+    patterns:
+      - include: "#numeric_literals"
+      - include: "#language_constants"
+      - include: "#string_literals"
+      - include: "#heredoc"
+      - include: "#hcl_type_keywords"
+  numeric_literals:
+    patterns:
+      - match: \b\d+([Ee][+-]?)\d+\b
+        comment: Integer, no fraction, optional exponent
+        name: constant.numeric.float.hcl
+        captures:
+          "1":
+            name: punctuation.separator.exponent.hcl
+      - match: \b\d+(\.)\d+(?:([Ee][+-]?)\d+)?\b
+        comment: Integer, fraction, optional exponent
+        name: constant.numeric.float.hcl
+        captures:
+          "1":
+            name: punctuation.separator.decimal.hcl
+          "2":
+            name: punctuation.separator.exponent.hcl
+      - match: \b\d+\b
+        comment: Integers
+        name: constant.numeric.integer.hcl
+  string_literals:
+    begin: '"'
+    comment: Strings
+    name: string.quoted.double.hcl
+    beginCaptures:
+      "0":
+        name: punctuation.definition.string.begin.hcl
+    end: '"'
+    endCaptures:
+      "0":
+        name: punctuation.definition.string.end.hcl
+    patterns:
+      - include: "#string_interpolation"
+      - include: "#char_escapes"
+  string_interpolation:
+    begin: "(?<![%$])([%$]{)"
+    comment: String interpolation
+    name: meta.interpolation.hcl
+    beginCaptures:
+      "1":
+        name: keyword.other.interpolation.begin.hcl
+    end: \}
+    endCaptures:
+      "0":
+        name: keyword.other.interpolation.end.hcl
+    patterns:
+      - match: \~\s
+        comment: Trim left whitespace
+        name: keyword.operator.template.left.trim.hcl
+      - match: \s\~
+        comment: Trim right whitespace
+        name: keyword.operator.template.right.trim.hcl
+      - match: \b(if|else|endif|for|in|endfor)\b
+        comment: if/else/endif and for/in/endfor directives
+        name: keyword.control.hcl
+      - include: "#expressions"
+      - include: "#local_identifiers"
+  heredoc:
+    begin: (\<\<\-?)\s*(\w+)\s*$
+    comment: String Heredoc
+    name: string.unquoted.heredoc.hcl
+    beginCaptures:
+      "1":
+        name: keyword.operator.heredoc.hcl
+      "2":
+        name: keyword.control.heredoc.hcl
+    end: ^\s*\2\s*$
+    endCaptures:
+      "0":
+        comment: The heredoc token identifier (second capture above).
+        name: keyword.control.heredoc.hcl
+    patterns:
+      - include: "#string_interpolation"
+  operators:
+    patterns:
+      - match: \>\=
+        name: keyword.operator.hcl
+      - match: \<\=
+        name: keyword.operator.hcl
+      - match: \=\=
+        name: keyword.operator.hcl
+      - match: \!\=
+        name: keyword.operator.hcl
+      - match: \+
+        name: keyword.operator.arithmetic.hcl
+      - match: \-
+        name: keyword.operator.arithmetic.hcl
+      - match: \*
+        name: keyword.operator.arithmetic.hcl
+      - match: \/
+        name: keyword.operator.arithmetic.hcl
+      - match: \%
+        name: keyword.operator.arithmetic.hcl
+      - match: \&\&
+        name: keyword.operator.logical.hcl
+      - match: \|\|
+        name: keyword.operator.logical.hcl
+      - match: \!
+        name: keyword.operator.logical.hcl
+      - match: \>
+        name: keyword.operator.hcl
+      - match: \<
+        name: keyword.operator.hcl
+      - match: \?
+        name: keyword.operator.hcl
+      - match: \.\.\.
+        name: keyword.operator.hcl
+      - match: "\\:"
+        name: keyword.operator.hcl
+      - match: \=\>
+        name: keyword.operator.hcl
+  brackets:
+    begin: \[
+    beginCaptures:
+      "0":
+        name: punctuation.section.brackets.begin.hcl
+    end: \]
+    endCaptures:
+      "0":
+        name: punctuation.section.brackets.end.hcl
+    patterns:
+      - match: \*
+        comment: Splat operator
+        name: keyword.operator.splat.hcl
+      - include: "#comma"
+      - include: "#comments"
+      - include: "#inline_for_expression"
+      - include: "#inline_if_expression"
+      - include: "#expressions"
+      - include: "#local_identifiers"
+  objects:
+    name: meta.braces.hcl
+    begin: \{
+    beginCaptures:
+      "0":
+        name: punctuation.section.braces.begin.hcl
+    end: \}
+    endCaptures:
+      "0":
+        name: punctuation.section.braces.end.hcl
+    patterns:
+      - include: "#comments"
+      - include: "#objects"
+      - include: "#inline_for_expression"
+      - include: "#inline_if_expression"
+      - match: \b((?!null|false|true)[[:alpha:]][[:alnum:]_-]*)\s*(\=(?!=))\s*
+        comment: Literal, named object key
+        captures:
+          "1":
+            name: meta.mapping.key.hcl variable.other.readwrite.hcl
+          "2":
+            name: keyword.operator.assignment.hcl
+      - match: ^\s*((").*("))\s*(\=)\s*
+        comment: String object key
+        captures:
+          "1":
+            name: meta.mapping.key.hcl string.quoted.double.hcl
+          "2":
+            name: punctuation.definition.string.begin.hcl
+          "3":
+            name: punctuation.definition.string.end.hcl
+          "4":
+            name: keyword.operator.hcl
+      - begin: ^\s*\(
+        comment: Computed object key (any expression between parens)
+        name: meta.mapping.key.hcl
+        beginCaptures:
+          "0":
+            name: punctuation.section.parens.begin.hcl
+        end: (\))\s*(=|:)\s*
+        endCaptures:
+          "1":
+            name: punctuation.section.parens.end.hcl
+          "2":
+            name: keyword.operator.hcl
+        patterns:
+          - include: "#attribute_access"
+          - include: "#attribute_splat"
+      - include: "#object_key_values"
+  object_key_values:
+    patterns:
+      - include: "#comments"
+      - include: "#literal_values"
+      - include: "#operators"
+      - include: "#tuple_for_expression"
+      - include: "#object_for_expression"
+      - include: "#heredoc"
+      - include: "#functions"
+  tuple_for_expression:
+    begin: (\[)\s?(for)\b
+    beginCaptures:
+      "1":
+        name: punctuation.section.brackets.begin.hcl
+      "2":
+        comment: for expression (tuple)
+        name: keyword.control.hcl
+    end: \]
+    endCaptures:
+      "0":
+        name: punctuation.section.brackets.end.hcl
+    patterns:
+      - include: "#for_expression_body"
+  object_for_expression:
+    begin: (\{)\s?(for)\b
+    beginCaptures:
+      "1":
+        name: punctuation.section.braces.begin.hcl
+      "2":
+        comment: for expression (object)
+        name: keyword.control.hcl
+    end: \}
+    endCaptures:
+      "0":
+        name: punctuation.section.braces.end.hcl
+    patterns:
+      - match: \=\>
+        name: storage.type.function.hcl
+      - include: "#for_expression_body"
+  inline_for_expression:
+    match: (for)\b(.*)\n
+    captures:
+      "1":
+        name: keyword.control.hcl
+      "2":
+        patterns:
+          - match: \=\>
+            name: storage.type.function.hcl
+          - include: "#for_expression_body"
+  inline_if_expression:
+    begin: (if)\b
+    beginCaptures:
+      "1":
+        name: keyword.control.conditional.hcl
+    end: \n
+    patterns:
+      - include: "#expressions"
+      - include: "#comments"
+      - include: "#comma"
+      - include: "#local_identifiers"
+  for_expression_body:
+    patterns:
+      - match: \bin\b
+        comment: in keyword
+        name: keyword.operator.word.hcl
+      - match: \bif\b
+        comment: if keyword
+        name: keyword.control.conditional.hcl
+      - match: "\\:"
+        name: keyword.operator.hcl
+      - include: "#expressions"
+      - include: "#comments"
+      - include: "#comma"
+      - include: "#local_identifiers"
+  attribute_access:
+    begin: \.(?!\*)
+    beginCaptures:
+      "0":
+        name: keyword.operator.accessor.hcl
+    end: '[[:alpha:]][\w-]*|\d*'
+    comment: Matches traversal attribute access such as .attr
+    endCaptures:
+      "0":
+        patterns:
+          - match: (?!null|false|true)[[:alpha:]][\w-]*
+            comment: Attribute name
+            name: variable.other.member.hcl
+          - match: \d+
+            comment: Optional attribute index
+            name: constant.numeric.integer.hcl
+  attribute_splat:
+    begin: \.
+    end: \*
+    comment: Legacy attribute-only splat
+    beginCaptures:
+      "0":
+        name: keyword.operator.accessor.hcl
+    endCaptures:
+      "0":
+        name: keyword.operator.splat.hcl
+  functions:
+    begin: ([:\-\w]+)(\()
+    name: meta.function-call.hcl
+    comment: Built-in function calls
+    beginCaptures:
+      "1":
+        patterns:
+          - match: \b[[:alpha:]][\w_-]*::([[:alpha:]][\w_-]*::)?[[:alpha:]][\w_-]*\b
+            name: support.function.namespaced.hcl
+          - match: \b[[:alpha:]][\w_-]*\b
+            name: support.function.builtin.hcl
+      "2":
+        name: punctuation.section.parens.begin.hcl
+    end: \)
+    endCaptures:
+      "0":
+        name: punctuation.section.parens.end.hcl
+    patterns:
+      - include: "#comments"
+      - include: "#expressions"
+      - include: "#comma"
+  parens:
+    begin: \(
+    comment: Parens - matched *after* function syntax
+    beginCaptures:
+      "0":
+        name: punctuation.section.parens.begin.hcl
+    end: \)
+    endCaptures:
+      "0":
+        name: punctuation.section.parens.end.hcl
+    patterns:
+      - include: "#comments"
+      - include: "#expressions"

@@ -21392,6 +21392,7 @@
 
     installTaskListRenderer(mdi);
     installMathRenderer(mdi);
+    installAdjacentJapanesePortLinks(mdi);
     return mdi;
   }
 
@@ -21457,6 +21458,94 @@
     } catch {
       return false;
     }
+  }
+
+  function installAdjacentJapanesePortLinks(mdi) {
+    // Let Markdown-it recognize normal links before recovering a port followed by Japanese prose.
+    const candidate = /(?<![^\s([{"'「『【（［｛〈《〔“‘])https?:\/\/[\p{L}\p{M}\p{N}.-]{1,253}:([0-9]{1,5})(?=[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}ー])/giu;
+    mdi.core.ruler.after("linkify", "chv_adjacent_japanese_port_links", (state) => {
+      if (!mdi.options.linkify) return;
+      const textToken = (content, level) => {
+        const token = new state.Token("text", "", 0);
+        token.content = content;
+        token.level = level;
+        return token;
+      };
+
+      for (const inline of state.tokens) {
+        if (inline.type !== "inline" || !/https?:\/\//iu.test(inline.content)) continue;
+        const children = inline.children;
+        const rendered = [];
+        let linkDepth = 0;
+        let changed = false;
+        for (let i = 0; i < children.length; i++) {
+          const token = children[i];
+          if (token.type === "link_open") linkDepth++;
+          if (token.type === "link_close") linkDepth--;
+          if (token.type !== "text" || linkDepth !== 0) {
+            rendered.push(token);
+            continue;
+          }
+
+          let cursor = 0;
+          for (const match of token.content.matchAll(candidate)) {
+            const [raw, port] = match;
+            const start = match.index;
+            const end = start + raw.length;
+            if (start === 0 && children[i - 1]?.type === "text_special") continue;
+            if (hasAmbiguousPortLinkAuthority(children, i, end)) continue;
+            if (mdi.linkify.match(raw)?.[0]?.raw !== raw) continue;
+
+            let url;
+            try {
+              url = new URL(raw);
+            } catch {
+              continue;
+            }
+            // Keep the browser's host normalization, including IDN case and Unicode composition.
+            const href = mdi.normalizeLink(url.protocol + "//" + url.hostname + ":" + port);
+            if (!mdi.validateLink(href)) continue;
+
+            if (start > cursor) rendered.push(textToken(token.content.slice(cursor, start), token.level));
+            const open = new state.Token("link_open", "a", 1);
+            open.level = token.level;
+            open.markup = "linkify";
+            open.info = "auto";
+            open.attrSet("href", href);
+            const close = new state.Token("link_close", "a", -1);
+            close.level = token.level;
+            close.markup = "linkify";
+            close.info = "auto";
+            rendered.push(open, textToken(raw, token.level + 1), close);
+            cursor = end;
+            changed = true;
+          }
+          if (cursor === 0) rendered.push(token);
+          else if (cursor < token.content.length) {
+            rendered.push(textToken(token.content.slice(cursor), token.level));
+          }
+        }
+        if (changed) inline.children = rendered;
+      }
+    });
+  }
+
+  function hasAmbiguousPortLinkAuthority(tokens, index, offset) {
+    // Transparent formatting can split user information into several text tokens.
+    const delimiter = /[@\s/?#\\]/gu;
+    for (let i = index; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.type === "text") {
+        delimiter.lastIndex = i === index ? offset : 0;
+        const boundary = delimiter.exec(token.content);
+        if (boundary) return boundary[0] === "@";
+      } else if (token.type === "softbreak" || token.type === "hardbreak") {
+        return false;
+      } else if (!/^(?:em|strong|s)_(?:open|close)$/u.test(token.type)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function tryParseLocalFileLink(rawHref) {

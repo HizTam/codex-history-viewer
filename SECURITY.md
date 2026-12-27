@@ -1,6 +1,6 @@
 # Security Policy
 
-Last updated: 2026-12-19
+Last updated: 2026-12-27
 
 ## Supported Versions
 
@@ -8,7 +8,8 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 
 | Version | Security status |
 | --- | --- |
-| 3.2.0 and later | Recommended. Includes the [build-only `semver` fix](#development-dependency-advisories) along with the security updates below. |
+| 3.2.1 and later | Recommended. Uses the official Codex App Server for local Codex history deletion and includes the dependency fixes below. |
+| 3.2.0 | Includes the [build-only `semver` fix](#development-dependency-advisories) along with the earlier security updates below. |
 | 3.0.3 through 3.1.x | Includes the DOMPurify security update, the Zstandard fix for CVE-2026-124851, and the [build-only `minimatch` fix](#development-dependency-advisories). |
 | 3.0.2 | Includes the Zstandard and packaging fixes. Upgrade to 3.0.3 or later for the DOMPurify update. |
 | 3.0.1 | Includes the Zstandard fix for CVE-2026-124851 and the renderer updates. The 3.0.1 source uses `minimatch@10.2.6` for VSIX packaging. Use 3.0.2 or later for the packaging fix. |
@@ -22,12 +23,13 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 | 1.2.2 through 2.7.x | Does not include all current Markdown and KaTeX dependency security updates; upgrade to 3.0.1 or later. |
 | 1.2.1 and earlier | Do not install or redistribute historical VSIX files. |
 
-## Dependencies Bundled in 3.2.0
+## Dependencies Bundled in 3.2.1
 
 | Component | Bundled version | Use |
 | --- | --- | --- |
 | markdown-it | 14.3.3 | Markdown rendering in the Session Viewer. |
-| KaTeX | 0.18.9 | Directly vendored math renderer, CSS, and fonts. |
+| KaTeX | 0.18.9 | Directly vendored math renderer, CSS, and fonts. The fonts and parts of the stretchy artwork use SIL OFL 1.1. |
+| Shiki | 4.4.3 | Local syntax highlighting with reviewed TextMate grammars and themes. |
 | Mermaid | 11.17.2 | Diagram rendering. |
 | KaTeX used by Mermaid | 0.18.9 | Diagram math, using the same version as the directly vendored renderer. |
 | DOMPurify | 3.5.1 | Included in the generated diagram-rendering bundle. |
@@ -37,7 +39,15 @@ Use the latest published release of Codex History Viewer whenever possible. Olde
 
 Resolved npm dependencies are recorded in `package-lock.json`. Embedded components are also listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt), with the portable Zstandard component versions and full licenses in [resources/licenses/wasm-zstd.txt](resources/licenses/wasm-zstd.txt).
 
+The VSIX includes [the Webview package notices](resources/licenses/webview-npm.txt), [the TextMate notices and sources](resources/licenses/shiki-textmate.txt), and [the KaTeX font and artwork notice](resources/licenses/katex-ofl-1.1.txt). The MPL-2.0 grammar source files and license are in [resources/licenses/hashicorp-syntax](resources/licenses/hashicorp-syntax/NOTICE.txt).
+
 ## Security Notes
+
+### Official history deletion and Codex unarchive
+
+Version 3.2.1 offers permanent deletion for verified Codex histories in trusted workspaces. The viewer checks the selection and requires confirmation. It verifies the history inventory, target identity, and storage location again before handing deletion to the provider. If the result is uncertain, the viewer refreshes the history and checks what remains before updating its metadata. Deletion bypasses the trash and cannot be undone or restored.
+
+Codex deletion sends `thread/delete` to the App Server bundled with the official Codex extension. The viewer verifies the Codex home, thread ID, and path reported by the server. It checks both active and archived histories for independent saved sessions that still reference the deletion targets. **Move to Codex History** verifies the archived target and uses the server's `thread/unarchive` operation. [Codex App Server reference](https://learn.chatgpt.com/docs/app-server#delete-a-thread)
 
 ### Node.js security updates and the development toolchain
 
@@ -49,11 +59,12 @@ This notice concerns the development/build runtime. Installed extensions run on 
 
 The VSIX packaging tool, `@vscode/vsce`, uses the following patched development dependencies:
 
+- The Codex History Viewer 3.2.1 source lockfile resolves `parse5` to 8.1.1 for VSIX packaging, which fixes the denial of service described in [CVE-2026-133245 / GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84).
 - Codex History Viewer 3.2.0 resolves `semver` to 7.8.6, which fixes the range-parsing denial of service described in [CVE-2026-137201 / GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
 - Codex History Viewer 3.0.2 pins `minimatch@11.0.10` through an override scoped to `@vscode/vsce`. This version is outside the affected ranges for [CVE-2026-118764](https://github.com/advisories/GHSA-g3hv-75wg-m249) and [CVE-2026-140006](https://github.com/advisories/GHSA-c859-jr93-m5j4).
 - `qs`, used through `typed-rest-client`, is updated from 6.16.0 to 6.17.1 in Codex History Viewer 2.20.2, resolving [GHSA-6pq8-jhm2-2vcw](https://github.com/advisories/GHSA-6pq8-jhm2-2vcw). The updated version is outside the advisory's affected range.
 
-The packaging tool and these dependencies are used at build time. Release verification checks the resolved lock file and compares the full VSIX file list when the packaging override changes.
+The packaging tool and these dependencies are used at build time. Release verification checks the resolved lock file and compares the full VSIX file list when a packaging dependency changes.
 
 ### Remote Codex App Server maintenance (experimental)
 
@@ -91,7 +102,9 @@ Generated SVG is parsed and validated before it is inserted into the Session Vie
 
 Rendering and export also enforce limits on Mermaid source length, diagrams per message, graph edges, generated SVG structure, and exported image size. Inputs that exceed rendering limits fall back to source display or a bounded error state instead of bypassing these checks.
 
-The 3.0.3 Webview bundle uses `lodash-es@4.18.1` and includes modules from `lodash-es@4.17.23` embedded by `@mermaid-js/parser`. The newer version is outside the affected ranges for [CVE-2026-4800](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) and [CVE-2026-2950](https://github.com/advisories/GHSA-f23m-r3pf-42rh). Source maps for the hash-matched bundle and the upstream parser confirm that the affected `template`, `unset`, `omit`, and `pullAt` implementations and their affected helpers from 4.17.23 are absent from the shipped bundle.
+The 3.2.1 Webview bundle uses `lodash-es@4.18.1` and includes modules from `lodash-es@4.17.23` embedded by `@mermaid-js/parser`. The newer version is outside the affected ranges. Source maps for the hash-matched bundle and the upstream parser confirm that the affected `template`, `unset`, `omit`, and `pullAt` implementations and their affected helpers from 4.17.23 are absent from the shipped bundle. [CVE-2026-4800](https://github.com/advisories/GHSA-r5fr-rjxr-66jc) · [CVE-2026-2950](https://github.com/advisories/GHSA-f23m-r3pf-42rh)
+
+The 3.2.1 Webview bundle includes modules from `es-toolkit@1.52.0`. The advisory affects the `es-toolkit/compat` `template` implementation in versions `>=1.26.0 <1.53.1`. Version `1.53.1` fixes it. The build inventory for `chatViewShiki.bundle.js` (SHA-256 `8602d736cefe564be00f24a9aaef2e1784de123e0948dc9f9bc7741ea60f5f9f`) lists 28 emitted es-toolkit modules and excludes the affected `template` implementation. [GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)
 
 ### js-yaml used by Mermaid
 
@@ -137,6 +150,8 @@ Version 2.19.0 ships `markdown-it@14.3.3`, addressing [CVE-2026-111758 / GHSA-gf
 
 The reference-definition issue can cause quadratic processing of an unclosed multi-line label or title with default options, including with `html: false`. It can block the Session Viewer's rendering thread when a history contains crafted Markdown. The inline HTML issue requires `html: true`, which the viewer does not enable. Both fixes are included while retaining the existing safe linkification and URL validation. Upgrade to 3.0.1 or later before opening untrusted histories.
 
+Version 3.2.1 supplements automatic linking for HTTP and HTTPS URLs with an explicit port followed by Japanese text. The supplemental rule runs only when the existing safe linkification setup succeeds. It checks the candidate with the bundled matcher, the browser URL parser, and the existing link validator before generating a link. It leaves existing links and text with ambiguous URL boundaries intact.
+
 ### Compressed Codex histories
 
 Version 3.0.1 bundles [Zstandard 1.6.0](https://github.com/meta/zstd/releases/tag/v1.6.0), which fixes [CVE-2026-124851](https://github.com/advisories/GHSA-8hpw-86q9-rgx9), an information disclosure issue in streaming decompression. Upgrade to 3.0.1 or later from releases that bundle Zstandard 1.5.7, including 3.0.0.
@@ -151,6 +166,8 @@ Search and analysis caches contain derived history data, which may include messa
 
 Version 2.20.2 reads and writes local file-backed search caches incrementally, including local `vscode-userdata` storage, and retains indexed message text in segmented byte buffers until it is needed. Other storage providers retain the provider-based read and write fallback. These changes reduce JavaScript heap pressure; they do not impose a limit on total RAM or disk usage. Large individual sessions and concurrent readers retaining older index snapshots may temporarily require additional memory. Source history files are not rewritten by search indexing.
 
+**Delete Legacy Data** operates inside the extension's verified local storage. It covers files set aside by older releases, obsolete generations of generated caches, and stale temporary files that match the extension's known naming rules. The command asks for confirmation and verifies each target's identity again before removing it.
+
 ### SQLite cache mode
 
 File-based caching is the default. The SQLite cache is opt-in and stores generated history, search, and analysis data in the extension's local storage on its host. The editor's extension host supplies SQLite through `node:sqlite`. The extension checks the host's SQLite version, Worker support, and required FTS5 features. It accepts SQLite 3.51.3 and later and the patched releases 3.44.6 and 3.50.7 for the SQLite version check. [SQLite WAL-reset fix](https://sqlite.org/wal.html#the_wal_reset_bug)
@@ -162,6 +179,14 @@ If SQLite mode is enabled but cannot be used, the extension falls back to file-b
 The extension reads supported local Antigravity databases through a dedicated Worker using read-only connections. It validates the file location and expected database structure and disables SQLite extension loading. SQLite can create or update WAL and shared-memory sidecar files during read-only access to a WAL-mode database. The extension treats those sidecar operations as part of SQLite's normal access. [SQLite read-only WAL databases](https://sqlite.org/wal.html#read_only_databases)
 
 Reading Antigravity history and writing a generated SQLite cache are separate operations. Antigravity histories can be read in file-based cache mode when the host supports the reader. Extension-managed annotations and generated data are stored separately from the source database.
+
+### Exported files
+
+Antigravity JSONL exports preserve the conversation title and user and assistant messages without masking. The files may contain sensitive information such as email addresses and tokens. Both Antigravity-only and mixed original-data exports write these files to `antigravity/<session-id>.jsonl`. The original-data manifest covers the Codex and Claude Code history files.
+
+When exporting from a History date group, the export uses the current History filters and checks the selection again after the destination picker. Original Data for that group requires all referenced Codex history files to be in the resulting selection.
+
+Markdown exports mask recognized email addresses, secrets, and certain local path patterns, including supported quoted Unix paths and forward-slash Windows paths. Unquoted paths can be partially masked at spaces or punctuation. Paths with ambiguous quote boundaries, network and relative paths, local paths in `file://` URLs, and unfamiliar secret formats may remain. Additional path masking leaves lines with space-containing angle-bracket destinations at the established masking level. Review Markdown files and their filenames before sharing them.
 
 ### Metadata-only Codex sessions
 
@@ -193,7 +218,7 @@ Delivered internal task notifications are accepted only when their saved origin 
 
 The extension checks the saved note structure and the agreement of its plugin ownership fields. It uses bounded plain text for delivered note bodies in the Session Viewer, search index, and Markdown output. The extension's virtual Markdown document link provider skips the note body when scanning for file links.
 
-Held note text and internal plugin data are excluded from those outputs. Automatic model switch notices use validated model identifiers and localized text for recognized reasons. Raw provider error details are excluded. Original-data exports contain the provider's session files as stored.
+Held note text and internal plugin data are excluded from those outputs. Automatic model switch notices use validated model identifiers and localized text for recognized reasons. Raw provider error details are excluded. Codex original-data exports contain the provider's session files as stored.
 
 ### Claude Code voice call transcripts and Advisor records
 
